@@ -1,5 +1,5 @@
 // <LidGuard OpenCode plugin start>
-// LidGuard OpenCode plugin version: 2
+// LidGuard OpenCode plugin version: 3
 import { spawn } from "node:child_process";
 
 const lidGuardHookCommand = __LIDGUARD_HOOK_COMMAND_JSON__;
@@ -151,11 +151,6 @@ function extractSessionStatus(event) {
 function resolveEventDirectory(event) {
   const location = event?.location;
   return typeof location?.directory === "string" ? location.directory : "";
-}
-
-function isLocationEvent(event, directory) {
-  const eventDirectory = resolveEventDirectory(event);
-  return eventDirectory.length > 0 && directory.length > 0 && eventDirectory === directory;
 }
 
 async function processStopEvent(options) {
@@ -326,16 +321,21 @@ function logV2PluginMessage(message) {
   } catch {}
 }
 
-async function handleV2Event(ctx, directory, event) {
+async function handleV2Event(ctx, directory, knownSessionIDs, event) {
   const eventName = typeof event?.type === "string" ? event.type : "";
-  if (!v2TrackedEventTypes.has(eventName) || !isLocationEvent(event, directory)) return;
+  if (!v2TrackedEventTypes.has(eventName)) return;
+
+  const eventDirectory = resolveEventDirectory(event);
+  if (eventDirectory.length > 0 && eventDirectory !== directory) return;
 
   const eventData = event?.data || {};
 
   if (eventName === "session.text.ended") {
     const sessionID = normalizeSessionIdentifier(eventData.sessionID);
+    if (!sessionID) return;
+    knownSessionIDs.add(sessionID);
     const text = typeof eventData.text === "string" ? eventData.text.trim() : "";
-    if (sessionID && text.length > 0) lastAssistantMessageBySession.set(sessionID, text);
+    if (text.length > 0) lastAssistantMessageBySession.set(sessionID, text);
     return;
   }
 
@@ -343,6 +343,12 @@ async function handleV2Event(ctx, directory, event) {
 
   const sessionID = normalizeSessionIdentifier(eventName === "form.created" ? eventData.form?.sessionID : eventData.sessionID);
   if (!sessionID) return;
+
+  // OpenCode publishes session execution events without a location and every plugin
+  // instance receives that location-less stream, so only the instance that already
+  // observed the session through its hooks or location-bearing events may handle it.
+  if (eventDirectory.length === 0 && !knownSessionIDs.has(sessionID)) return;
+  knownSessionIDs.add(sessionID);
 
   if (stopEventTypes.has(eventName)) {
     await processStopEvent({
@@ -366,10 +372,10 @@ async function handleV2Event(ctx, directory, event) {
   });
 }
 
-async function subscribeV2Events(ctx, directory, signal) {
+async function subscribeV2Events(ctx, directory, knownSessionIDs, signal) {
   while (!signal.aborted) {
     try {
-      for await (const event of ctx.event.subscribe({ signal })) await handleV2Event(ctx, directory, event);
+      for await (const event of ctx.event.subscribe({ signal })) await handleV2Event(ctx, directory, knownSessionIDs, event);
     } catch (error) {
       if (signal.aborted) return;
       logV2PluginMessage(`LidGuard OpenCode event subscription ended unexpectedly: ${error?.message || error}`);
@@ -386,11 +392,14 @@ const lidGuardOpenCodePlugin = {
   async setup(ctx) {
     const directory = typeof ctx?.location?.directory === "string" ? ctx.location.directory : "";
     const abortController = new AbortController();
+    const knownSessionIDs = new Set();
 
     await ctx.session.hook("prompt", async (event) => {
+      const sessionID = normalizeSessionIdentifier(event?.sessionID);
+      if (sessionID) knownSessionIDs.add(sessionID);
       await runHook("chat.message", {
         ...createBasePayload("chat.message", directory, ""),
-        sessionID: normalizeSessionIdentifier(event?.sessionID),
+        sessionID,
         messageID: typeof event?.messageID === "string" ? event.messageID : "",
         prompt: extractPromptText(event?.prompt),
         agent: ""
@@ -398,9 +407,11 @@ const lidGuardOpenCodePlugin = {
     });
 
     await ctx.permission.hook("evaluate", async (event) => {
+      const sessionID = normalizeSessionIdentifier(event?.sessionID);
+      if (sessionID) knownSessionIDs.add(sessionID);
       const stdout = await runHook("permission.ask", {
         ...createBasePayload("permission.ask", directory, ""),
-        sessionID: normalizeSessionIdentifier(event?.sessionID),
+        sessionID,
         messageID: typeof event?.source?.messageID === "string" ? event.source.messageID : "",
         callID: typeof event?.source?.id === "string" ? event.source.id : "",
         permission: typeof event?.action === "string" ? event.action : "",
@@ -413,9 +424,11 @@ const lidGuardOpenCodePlugin = {
     });
 
     await ctx.tool.hook("execute.before", async (event) => {
+      const sessionID = normalizeSessionIdentifier(event?.sessionID);
+      if (sessionID) knownSessionIDs.add(sessionID);
       await runHook("tool.execute.before", {
         ...createBasePayload("tool.execute.before", directory, ""),
-        sessionID: normalizeSessionIdentifier(event?.sessionID),
+        sessionID,
         callID: typeof event?.id === "string" ? event.id : "",
         toolName: typeof event?.tool === "string" ? event.tool : "",
         toolInput: event?.input ?? {}
@@ -423,9 +436,11 @@ const lidGuardOpenCodePlugin = {
     });
 
     await ctx.tool.hook("execute.after", async (event) => {
+      const sessionID = normalizeSessionIdentifier(event?.sessionID);
+      if (sessionID) knownSessionIDs.add(sessionID);
       await runHook("tool.execute.after", {
         ...createBasePayload("tool.execute.after", directory, ""),
-        sessionID: normalizeSessionIdentifier(event?.sessionID),
+        sessionID,
         callID: typeof event?.id === "string" ? event.id : "",
         toolName: typeof event?.tool === "string" ? event.tool : "",
         toolInput: event?.input ?? {},
@@ -433,7 +448,7 @@ const lidGuardOpenCodePlugin = {
       });
     });
 
-    void subscribeV2Events(ctx, directory, abortController.signal);
+    void subscribeV2Events(ctx, directory, knownSessionIDs, abortController.signal);
 
     return () => abortController.abort();
   },
