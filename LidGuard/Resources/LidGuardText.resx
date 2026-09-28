@@ -1877,7 +1877,7 @@
     <value>The session-timeout-minutes option must be off or an integer of at least {0}.</value>
   </data>
   <data name="SettingsOptionSkipSuspendWhenLidCloseDoesNothingUnsupported" xml:space="preserve">
-    <value>The skip-suspend-when-lid-close-does-nothing option is only supported on Windows.</value>
+    <value>The skip-suspend-when-lid-close-does-nothing option is only supported on Windows and macOS.</value>
   </data>
   <data name="SettingsOptionSuspendHistoryCountValidation" xml:space="preserve">
     <value>The suspend-history-count option must be off or an integer of at least {0}.</value>

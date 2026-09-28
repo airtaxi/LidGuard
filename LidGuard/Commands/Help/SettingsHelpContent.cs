@@ -21,7 +21,7 @@ internal static class SettingsHelpContent
         powerRequestOptions += " [--prevent-away-mode-sleep <bool>]";
 #endif
         var skipSuspendWhenLidCloseDoesNothingOption = string.Empty;
-#if !LIDGUARD_LINUX && !LIDGUARD_MACOS
+#if !LIDGUARD_LINUX
         skipSuspendWhenLidCloseDoesNothingOption = " [--skip-suspend-when-lid-close-does-nothing <bool>]";
 #endif
 
@@ -34,7 +34,7 @@ internal static class SettingsHelpContent
         {
             new("--reset <bool>", LocalizationService.GetString("Help_Settings_ResetOption")),
             new("--change-lid-action <bool>", LocalizationService.GetString("Help_Settings_ChangeLidActionOption")),
-#if !LIDGUARD_LINUX && !LIDGUARD_MACOS
+#if !LIDGUARD_LINUX
             new("--skip-suspend-when-lid-close-does-nothing <bool>", LocalizationService.GetString("Help_Settings_SkipSuspendWhenLidCloseDoesNothingOption")),
 #endif
             new("--prevent-system-sleep <bool>", LocalizationService.GetString("Help_Settings_PreventSystemSleepOption"))

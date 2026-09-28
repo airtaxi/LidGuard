@@ -213,7 +213,7 @@ public sealed class LidGuardControlService(IPostStopSuspendSoundPlayer postStopS
                 Reason = settingsPatch.PowerRequestReason is null ? basePowerRequest.Reason : NormalizePowerRequestReason(settingsPatch.PowerRequestReason)
             },
             ChangeLidAction = settingsPatch.ChangeLidAction ?? normalizedBaseSettings.ChangeLidAction,
-#if LIDGUARD_LINUX || LIDGUARD_MACOS
+#if LIDGUARD_LINUX
             SkipSuspendWhenLidCloseDoesNothing = false,
 #else
             SkipSuspendWhenLidCloseDoesNothing = settingsPatch.SkipSuspendWhenLidCloseDoesNothing ?? normalizedBaseSettings.SkipSuspendWhenLidCloseDoesNothing,

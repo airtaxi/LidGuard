@@ -202,6 +202,6 @@ On macOS, idle sleep protection uses `caffeinate`. Lid-close protection with `--
 
 On Windows, WSL integration is only configuration management. WSL providers call the Windows LidGuard executable; LidGuard still protects the Windows host runtime and does not add independent Linux power management inside the distro. Before WSL commands run provider work, LidGuard checks that `wsl.exe` is usable and that the selected or default distro can execute a trivial command.
 
-On Windows, when `--skip-suspend-when-lid-close-does-nothing` is enabled (the default), LidGuard skips its suspend procedure with only a log entry when the active lid close action is already Do Nothing on the current power connection, respecting the existing power plan instead of forcing sleep after sessions end.
+On Windows and macOS, when `--skip-suspend-when-lid-close-does-nothing` is enabled (the default), LidGuard skips its suspend procedure with only a log entry when the active lid close action is already Do Nothing, respecting the existing power plan or system sleep setting instead of forcing sleep after sessions end. On Windows the check reads the active power plan value for the current power connection. On macOS the check reads the global `pmset disablesleep` state from `pmset -g`, and Do Nothing means sleep is already disabled.
 
 Provider MCP integrations are best-effort only. They depend on the model actually calling the LidGuard MCP tools at the right times, so LidGuard cannot guarantee that a provider will start, soft-lock, clear, and stop sessions correctly.

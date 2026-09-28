@@ -1877,7 +1877,7 @@
     <value>session-timeout-minutes 選項必須是 off，或至少為 {0} 的整數。</value>
   </data>
   <data name="SettingsOptionSkipSuspendWhenLidCloseDoesNothingUnsupported" xml:space="preserve">
-    <value>skip-suspend-when-lid-close-does-nothing 選項僅在 Windows 上受支援。</value>
+    <value>skip-suspend-when-lid-close-does-nothing 選項僅在 Windows 與 macOS 上受支援。</value>
   </data>
   <data name="SettingsOptionSuspendHistoryCountValidation" xml:space="preserve">
     <value>suspend-history-count 選項必須是 off，或至少為 {0} 的整數。</value>

@@ -200,6 +200,6 @@ macOS에서는 idle sleep protection이 `caffeinate`를 사용합니다. `--chan
 
 Windows에서 WSL 통합은 설정 관리 기능입니다. WSL provider는 Windows LidGuard 실행 파일을 호출하며 LidGuard는 여전히 Windows host runtime을 보호합니다. distro 내부에 별도의 Linux 전원 관리를 추가하지는 않습니다. WSL 명령이 provider 작업을 실행하기 전에는 `wsl.exe`를 사용할 수 있는지와 선택한 또는 기본 distro가 간단한 명령을 실행할 수 있는지 먼저 확인합니다.
 
-Windows에서 `--skip-suspend-when-lid-close-does-nothing`이 켜져 있으면(기본값) 활성 덮개 닫힘 동작이 현재 전원 연결 상태에서 이미 아무 것도 안 함(Do Nothing)일 때 LidGuard는 로그만 남기고 절전 절차를 건너뜁니다. 세션이 끝난 뒤 절전을 강제하지 않고 기존 전원 구성표 설정을 존중합니다.
+Windows와 macOS에서 `--skip-suspend-when-lid-close-does-nothing`이 켜져 있으면(기본값) 활성 덮개 닫힘 동작이 이미 아무 것도 안 함(Do Nothing)일 때 LidGuard는 로그만 남기고 절전 절차를 건너뜁니다. 세션이 끝난 뒤 절전을 강제하지 않고 기존 전원 구성표나 시스템 절전 설정을 존중합니다. Windows에서는 현재 전원 연결 상태의 활성 전원 구성표 값을 읽고, macOS에서는 `pmset -g`의 전역 `disablesleep` 상태를 읽어 절전이 이미 꺼져 있는 상태를 Do Nothing으로 봅니다.
 
 Provider MCP 통합은 동작이 보장되지 않는 보조 기능입니다. 모델이 적절한 시점에 실제로 LidGuard MCP tool을 호출해야만 동작하므로, LidGuard는 provider가 세션을 올바르게 시작, soft-lock, clear, stop한다고 보장할 수 없습니다.

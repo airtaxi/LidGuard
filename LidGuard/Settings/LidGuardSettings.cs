@@ -115,7 +115,7 @@ public sealed record LidGuardSettings
         {
             PowerRequest = normalizedPowerRequest,
             ChangeLidAction = settings.ChangeLidAction,
-#if LIDGUARD_LINUX || LIDGUARD_MACOS
+#if LIDGUARD_LINUX
             SkipSuspendWhenLidCloseDoesNothing = false,
 #else
             SkipSuspendWhenLidCloseDoesNothing = settings.SkipSuspendWhenLidCloseDoesNothing,

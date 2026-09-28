@@ -26,6 +26,16 @@ internal static class MacOSPowerSettings
         return LidGuardOperationResult.Failure(CreatePrivilegedPmsetFailureMessage(commandResult, "pmset disablesleep"), commandResult.ExitCode);
     }
 
+    public static LidGuardOperationResult<PowerLine> ReadCurrentPowerLine()
+    {
+        if (!MacOSCommandPathResolver.TryFindExecutable("pmset", out var pmsetPath)) return LidGuardOperationResult<PowerLine>.Failure("pmset was not found on PATH. LidGuard macOS power support requires /usr/bin/pmset.");
+
+        var commandResult = MacOSCommandRunner.Run(pmsetPath, ["-g", "batt"], s_pmsetTimeout);
+        if (!commandResult.Succeeded) return LidGuardOperationResult<PowerLine>.Failure(commandResult.CreateFailureMessage("pmset -g batt"), commandResult.ExitCode);
+
+        return ParseCurrentPowerLine(commandResult.StandardOutput);
+    }
+
     public static LidGuardOperationResult<int> ReadHibernateMode()
     {
         var readResult = ReadCurrentSetting("hibernatemode", out var hibernateMode, true);
@@ -110,6 +120,14 @@ internal static class MacOSPowerSettings
 
         settingValue = 1;
         return true;
+    }
+
+    private static LidGuardOperationResult<PowerLine> ParseCurrentPowerLine(string pmsetOutput)
+    {
+        if (pmsetOutput.Contains("Battery Power", StringComparison.OrdinalIgnoreCase)) return LidGuardOperationResult<PowerLine>.Success(PowerLine.DirectCurrent);
+        if (pmsetOutput.Contains("AC Power", StringComparison.OrdinalIgnoreCase)) return LidGuardOperationResult<PowerLine>.Success(PowerLine.AlternatingCurrent);
+
+        return LidGuardOperationResult<PowerLine>.Failure("pmset -g batt did not report the current power source.");
     }
 
     private static string CreatePrivilegedPmsetFailureMessage(MacOSCommandResult commandResult, string commandDisplayName)

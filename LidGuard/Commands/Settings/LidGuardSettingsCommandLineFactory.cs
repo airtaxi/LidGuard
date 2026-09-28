@@ -31,7 +31,7 @@ internal static class LidGuardSettingsCommandLineFactory
 #endif
         if (!CommandOptionReader.TryParseBooleanOption(options, basePowerRequest.PreventDisplaySleep, out var preventDisplaySleep, out message, "prevent-display-sleep", "display-required")) return false;
         if (!CommandOptionReader.TryParseBooleanOption(options, baseSettings.ChangeLidAction, out var changeLidAction, out message, "change-lid-action", "lid-action")) return false;
-#if LIDGUARD_LINUX || LIDGUARD_MACOS
+#if LIDGUARD_LINUX
         if (CommandOptionReader.TryGetOption(options, out _, "skip-suspend-when-lid-close-does-nothing"))
         {
             message = LocalizationService.GetString("SettingsOptionSkipSuspendWhenLidCloseDoesNothingUnsupported");

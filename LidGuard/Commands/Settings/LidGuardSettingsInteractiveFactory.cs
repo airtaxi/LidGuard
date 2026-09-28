@@ -23,7 +23,7 @@ internal static class LidGuardSettingsInteractiveFactory
 #endif
         if (!LidGuardSettingsInteractivePromptReader.TryReadBooleanSetting(LocalizationService.GetString("SettingsNamePreventDisplaySleep"), storedPowerRequest.PreventDisplaySleep, defaultPowerRequest.PreventDisplaySleep, out var preventDisplaySleep, out message)) return false;
         if (!LidGuardSettingsInteractivePromptReader.TryReadBooleanSetting(LocalizationService.GetString("SettingsNameChangeLidAction"), normalizedStoredSettings.ChangeLidAction, defaultSettings.ChangeLidAction, out var changeLidAction, out message)) return false;
-#if LIDGUARD_LINUX || LIDGUARD_MACOS
+#if LIDGUARD_LINUX
         var skipSuspendWhenLidCloseDoesNothing = false;
 #else
         if (!LidGuardSettingsInteractivePromptReader.TryReadBooleanSetting(LocalizationService.GetString("SettingsNameSkipSuspendWhenLidCloseDoesNothing"), normalizedStoredSettings.SkipSuspendWhenLidCloseDoesNothing, defaultSettings.SkipSuspendWhenLidCloseDoesNothing, out var skipSuspendWhenLidCloseDoesNothing, out message)) return false;
