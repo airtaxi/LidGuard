@@ -271,9 +271,132 @@ catch (Exception exception) { LogException(exception); }
 public FileSystemProviderSnapshotStore() : this(rootDirectoryPath, windowsDataProtectionService) { }
 ```
 
-- Use primary constructors wherever possible.
+- Use primary constructors wherever possible, except where the Records and Parameter Lists section below requires properties or a parameter object.
 - Use collection expressions (`[item1, item2]`) wherever possible.
 - Actively use the latest C# language features and syntax.
+
+## Records and Parameter Lists
+
+The guard does not check these rules. Apply them by hand. Reduce the number of parameters first, then apply the single-line rule to the list that remains.
+
+### Records
+
+- Declare a `record` or `record struct` with 7 or more members using `{ get; init; }` properties in a type body, like a class definition. Records with 6 or fewer members may stay positional.
+- Mark a property `required` when every caller must supply it, including nullable values that callers must decide on explicitly. Give every other property a default value.
+- Property initializers in a `struct` need an explicitly declared constructor. When a `record struct` needs non-default property values, use a `sealed record` instead, or make every property `required`.
+
+Forbidden:
+
+```csharp
+internal readonly record struct PendingSuspendContext(AgentProvider Provider, string ProviderName, string SessionIdentifier, string WorkingDirectory, string CommandName, string SessionStateReason, bool IsProviderSessionEnd, bool SuppressWebhooks, DateTimeOffset? ProviderSessionEndedAt);
+```
+
+Correct:
+
+```csharp
+internal sealed record PendingSuspendContext
+{
+    public required AgentProvider Provider { get; init; }
+
+    public required string ProviderName { get; init; }
+
+    public required string SessionIdentifier { get; init; }
+
+    public required string WorkingDirectory { get; init; }
+
+    public required string CommandName { get; init; }
+
+    public string SessionStateReason { get; init; } = string.Empty;
+
+    public bool IsProviderSessionEnd { get; init; }
+
+    public bool SuppressWebhooks { get; init; }
+
+    public DateTimeOffset? ProviderSessionEndedAt { get; init; }
+}
+
+internal sealed record SuspendSchedule(SystemSuspendMode SuspendMode, int DelaySeconds, string ReasonCode);
+```
+
+### Methods and constructors
+
+- Do not declare a method, constructor, or primary constructor with 8 or more parameters, counting `out` parameters. Introduce a class or record that names the group of values.
+- Also introduce a type when the same group of 3 or more parameters repeats across several methods, even when each method stays below 8 parameters.
+- Before defining a new type, check whether an existing type already holds the values, and pass that object instead of unpacking it at the call site.
+- Group values by meaning. Do not move an unrelated parameter list into a single catch-all type only to lower the count.
+- Keep `CancellationToken`, connections, transactions, and `out` parameters outside the parameter object.
+- Exceptions: signatures fixed by a native API, a framework, or an external contract. Examples are P/Invoke declarations, constructors and endpoint handlers filled by dependency injection, and tool methods whose parameters form a published schema.
+
+Pass long value lists as an object. Adjacent parameters of the same type can be swapped without a compiler error, and property names prevent that:
+
+```csharp
+// Forbidden
+public Task<long> InsertAsync(string eventType, string reason, string? provider, string? providerName, string? sessionIdentifier, DateTimeOffset? startedAtUtc, DateTimeOffset? endedAtUtc, string? endReason, CancellationToken cancellationToken)
+
+// Correct
+public Task<long> InsertAsync(WebhookEventDraft webhookEventDraft, CancellationToken cancellationToken)
+```
+
+Replace runs of `bool` and default arguments with a request type, so each call site names only the values it sets:
+
+```csharp
+// Forbidden
+SendSessionCommandAsync(CommandNames.Stop, provider, providerName, sessionIdentifier, string.Empty, 0, string.Empty, isProviderSessionEnd, sessionEndReason, false, false, true, cancellationToken);
+
+// Correct
+var commandRequest = new SessionCommandRequest
+{
+    CommandName = CommandNames.Stop,
+    Provider = provider,
+    ProviderName = providerName,
+    SessionIdentifier = sessionIdentifier,
+    IsProviderSessionEnd = isProviderSessionEnd,
+    SessionEndReason = sessionEndReason,
+    AllowRuntimeUnavailableAsSuccess = true
+};
+return SendSessionCommandAsync(commandRequest, cancellationToken);
+```
+
+Pass an existing object instead of its members:
+
+```csharp
+// Forbidden
+AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
+
+// Correct
+AppendRuntimeResult(hookInput, commandName, response, details);
+```
+
+Name a parameter group that travels together:
+
+```csharp
+// Forbidden
+private Task RequestSuspendAsync(PendingSuspendContext context, SessionSnapshot snapshot, string eventName, CancellationToken cancellationToken)
+private Task PlaySoundAsync(PendingSuspendContext context, SessionSnapshot snapshot, string eventName, string sound, CancellationToken cancellationToken)
+
+// Correct
+internal sealed record SuspendOperation(PendingSuspendContext Context, SessionSnapshot Snapshot, string EventName);
+
+private Task RequestSuspendAsync(SuspendOperation suspendOperation, CancellationToken cancellationToken)
+private Task PlaySoundAsync(SuspendOperation suspendOperation, string sound, CancellationToken cancellationToken)
+```
+
+Return a result type instead of repeating a `bool` return value with 3 or more `out` parameters:
+
+```csharp
+// Forbidden
+public static bool TryRemoveManagedHooks(string content, out string updatedContent, out bool changed, out string message)
+
+// Correct
+public sealed record ManagedHookContentUpdate(bool Succeeded, string UpdatedContent, bool Changed, string Message)
+{
+    public static ManagedHookContentUpdate Success(string updatedContent, bool changed) => new(true, updatedContent, changed, string.Empty);
+
+    public static ManagedHookContentUpdate Failure(string message) => new(false, string.Empty, false, message);
+}
+
+public static ManagedHookContentUpdate RemoveManagedHooks(string content)
+```
 
 ## Automated Guard
 
