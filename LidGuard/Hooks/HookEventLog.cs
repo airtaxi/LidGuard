@@ -1,3 +1,5 @@
+using LidGuard.Ipc;
+
 namespace LidGuard.Hooks;
 
 internal sealed class HookEventLog(string logFileName)
@@ -15,13 +17,13 @@ internal sealed class HookEventLog(string logFileName)
         return AppendLine(HookEventLogWriter.CreateLogLine("received", hookEventName, hookInput.SessionIdentifier, hookInput.WorkingDirectory, details));
     }
 
-    public TimeSpan AppendRuntimeResult(string hookEventName, IHookCommandInput hookInput, string commandName, bool succeeded, bool runtimeUnavailable, int activeSessionCount, string message, string timingDetails = "")
+    public TimeSpan AppendRuntimeResult(string hookEventName, IHookCommandInput hookInput, string commandName, LidGuardPipeResponse response, string timingDetails = "")
     {
         ArgumentNullException.ThrowIfNull(hookInput);
 
         var details =
             $"command={HookEventLogWriter.Sanitize(commandName)} transcriptPath={HookEventLogWriter.Sanitize(hookInput.TranscriptPath)} "
-            + $"succeeded={succeeded} runtimeUnavailable={runtimeUnavailable} activeSessions={activeSessionCount} message={HookEventLogWriter.Sanitize(message)}";
+            + $"succeeded={response.Succeeded} runtimeUnavailable={response.RuntimeUnavailable} activeSessions={response.ActiveSessionCount} message={HookEventLogWriter.Sanitize(response.Message)}";
         if (!string.IsNullOrWhiteSpace(timingDetails)) details = $"{details} {HookEventLogWriter.Sanitize(timingDetails)}";
 
         return AppendLine(HookEventLogWriter.CreateLogLine("runtime-result", hookEventName, hookInput.SessionIdentifier, hookInput.WorkingDirectory, details));

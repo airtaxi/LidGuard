@@ -213,7 +213,22 @@ internal static class WslMcpManagementCommand
         }
         else message = LocalizationService.GetFormattedString("ManagementConfigurationFileDoesNotExist", configurationFilePath);
 
-        return new ManagedMcpInspectionResult(AgentProvider.Codex, configurationFilePath, configurationFileExists, hasProviderCli, providerCliDisplayText, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, string.Empty, serverCommand, serverArguments, string.Empty, ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, configurationFileExists, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, message));
+        return new ManagedMcpInspectionResult
+        {
+            Provider = AgentProvider.Codex,
+            ConfigurationFilePath = configurationFilePath,
+            ConfigurationFileExists = configurationFileExists,
+            HasProviderCli = hasProviderCli,
+            ProviderCliDisplayText = providerCliDisplayText,
+            HasNamedServerEntry = hasServerEntry,
+            MatchesCurrentLidGuardExecutable = matchesCurrentLidGuardExecutable,
+            ContainsExpectedServerCommand = containsExpectedServerCommand,
+            ServerType = string.Empty,
+            ServerCommand = serverCommand,
+            ServerArguments = serverArguments,
+            ServerUrl = string.Empty,
+            Message = ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, configurationFileExists, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, message)
+        };
     }
 
     private static ManagedMcpInspectionResult InspectJsonProviderMcp(AgentProvider provider, string distroName, string wslExecutablePath)
@@ -249,7 +264,22 @@ internal static class WslMcpManagementCommand
             }
         }
 
-        return new ManagedMcpInspectionResult(provider, configurationFilePath, configurationFileExists, hasProviderCli, providerCliDisplayText, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, serverType, serverCommand, serverArguments, serverUrl, ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, configurationFileExists, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, message));
+        return new ManagedMcpInspectionResult
+        {
+            Provider = provider,
+            ConfigurationFilePath = configurationFilePath,
+            ConfigurationFileExists = configurationFileExists,
+            HasProviderCli = hasProviderCli,
+            ProviderCliDisplayText = providerCliDisplayText,
+            HasNamedServerEntry = hasServerEntry,
+            MatchesCurrentLidGuardExecutable = matchesCurrentLidGuardExecutable,
+            ContainsExpectedServerCommand = containsExpectedServerCommand,
+            ServerType = serverType,
+            ServerCommand = serverCommand,
+            ServerArguments = serverArguments,
+            ServerUrl = serverUrl,
+            Message = ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, configurationFileExists, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, message)
+        };
     }
 
     private static bool TryInspectProviderMcp(AgentProvider provider, string distroName, string wslExecutablePath, out ManagedMcpInspectionResult inspectionResult)

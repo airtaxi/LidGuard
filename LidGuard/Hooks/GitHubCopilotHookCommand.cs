@@ -122,10 +122,10 @@ internal static class GitHubCopilotHookCommand
                 if (GitHubCopilotHookWorkTracker.TryCreatePendingWorkReason(hookInput, GetSessionIdentifier(hookInput), out var pendingProviderWorkReason))
                 {
                     GitHubCopilotHookWorkTracker.RecordDeferredStop(GetSessionIdentifier(hookInput), true, CreateSessionEndReason(configuredHookEventName, hookInput, string.Empty), pendingProviderWorkReason);
-                    return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, configuredHookEventName, hookInput, true, hasPendingProviderWork: true, pendingProviderWorkReason: pendingProviderWorkReason, timing: timing);
+                    return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, configuredHookEventName, hookInput, timing, new HookRuntimeRequestOptions { IsProviderSessionEnd = true, HasPendingProviderWork = true, PendingProviderWorkReason = pendingProviderWorkReason });
                 }
 
-                return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, configuredHookEventName, hookInput, true, timing: timing);
+                return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, configuredHookEventName, hookInput, timing, new HookRuntimeRequestOptions { IsProviderSessionEnd = true });
             }
 
             return 0;
@@ -134,7 +134,7 @@ internal static class GitHubCopilotHookCommand
         protected override void AppendMessage(string message) => GitHubCopilotHookEventLog.AppendMessage(message);
 
         protected override void AppendRuntimeResult(string hookEventName, GitHubCopilotHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
-            GitHubCopilotHookEventLog.AppendRuntimeResult(hookEventName, hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
+            GitHubCopilotHookEventLog.AppendRuntimeResult(hookEventName, hookInput, commandName, response, details);
 
         protected override void ClearSessionState(GitHubCopilotHookInput hookInput) => GitHubCopilotHookWorkTracker.ClearSessionState(GetSessionIdentifier(hookInput));
 

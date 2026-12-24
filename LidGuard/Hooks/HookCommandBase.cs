@@ -35,8 +35,9 @@ internal abstract class HookCommandBase<THookInput>
         return HookCommandInputReadResult<THookInput>.Failure();
     }
 
-    protected async Task<int> SendRuntimeRequestAsync(string commandName, string hookEventName, THookInput hookInput, bool isProviderSessionEnd = false, string sessionEndReason = "", bool hasPendingProviderWork = false, string pendingProviderWorkReason = "", HookExecutionTiming timing = null)
+    protected async Task<int> SendRuntimeRequestAsync(string commandName, string hookEventName, THookInput hookInput, HookExecutionTiming timing = null, HookRuntimeRequestOptions options = null)
     {
+        options ??= new HookRuntimeRequestOptions();
         var hasSettings = false;
         var settings = LidGuardSettings.Default;
         var settingsLoadStopwatch = Stopwatch.StartNew();
@@ -66,10 +67,10 @@ internal abstract class HookCommandBase<THookInput>
             Command = commandName,
             Provider = Provider,
             SessionIdentifier = GetSessionIdentifier(hookInput),
-            IsProviderSessionEnd = isProviderSessionEnd,
-            SessionEndReason = isProviderSessionEnd ? CreateSessionEndReason(hookEventName, hookInput, sessionEndReason) : string.Empty,
-            HasPendingProviderWork = hasPendingProviderWork,
-            PendingProviderWorkReason = pendingProviderWorkReason,
+            IsProviderSessionEnd = options.IsProviderSessionEnd,
+            SessionEndReason = options.IsProviderSessionEnd ? CreateSessionEndReason(hookEventName, hookInput, options.SessionEndReason) : string.Empty,
+            HasPendingProviderWork = options.HasPendingProviderWork,
+            PendingProviderWorkReason = options.PendingProviderWorkReason,
             WatchedProcessIdentifier = watchedProcessIdentifier,
             InputPrompt = commandName == LidGuardPipeCommands.Start ? hookInput.Prompt : string.Empty,
             WorkingDirectory = GetWorkingDirectory(hookInput),
@@ -95,7 +96,7 @@ internal abstract class HookCommandBase<THookInput>
             return 0;
         }
 
-        if (commandName == LidGuardPipeCommands.Stop && !hasPendingProviderWork) ClearSessionState(hookInput);
+        if (commandName == LidGuardPipeCommands.Stop && !options.HasPendingProviderWork) ClearSessionState(hookInput);
         return 0;
     }
 

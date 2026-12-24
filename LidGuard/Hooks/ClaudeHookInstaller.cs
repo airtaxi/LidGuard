@@ -35,5 +35,5 @@ public sealed class ClaudeHookInstaller : HookInstallerBase
 
     protected override bool TryCreateInstalledContent(string originalContent, string hookCommand, out string updatedContent, out string message) => ClaudeHookSettingsJsonDocument.TryInstallManagedHooks(originalContent, hookCommand, out updatedContent, out message);
 
-    protected override bool TryCreateRemovedContent(string originalContent, out string updatedContent, out bool changed, out string message) => ClaudeHookSettingsJsonDocument.TryRemoveManagedHooks(originalContent, out updatedContent, out changed, out message);
+    protected override ManagedHookContentUpdate CreateRemovedContent(string originalContent) => ClaudeHookSettingsJsonDocument.RemoveManagedHooks(originalContent);
 }

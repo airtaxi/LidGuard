@@ -39,24 +39,13 @@ internal sealed class LidGuardPipeResponse
 
     public string StopFollowUpStatus { get; init; } = string.Empty;
 
-    public static LidGuardPipeResponse Success(string message, int activeSessionCount, LidGuardSessionStatus[] sessions, LidGuardSettings settings, LidSwitchState lidSwitchState = LidSwitchState.Unknown, int visibleDisplayMonitorCount = 0, string messageCode = "", string[] messageArguments = null, bool suspendScheduled = false, SystemSuspendMode suspendMode = SystemSuspendMode.Sleep, int suspendDelaySeconds = 0, string suspendReasonCode = "", bool stopContinuationRequested = false, string stopContinuationPrompt = "", string stopFollowUpStatus = "") => new()
+    public static LidGuardPipeResponse Success(string message, int activeSessionCount, LidGuardSessionStatus[] sessions, LidGuardSettings settings) => new()
     {
         Succeeded = true,
         Message = message,
-        MessageCode = messageCode ?? string.Empty,
-        MessageArguments = messageArguments ?? [],
         ActiveSessionCount = activeSessionCount,
         Sessions = sessions,
-        Settings = settings,
-        LidSwitchState = lidSwitchState,
-        VisibleDisplayMonitorCount = visibleDisplayMonitorCount,
-        SuspendScheduled = suspendScheduled,
-        SuspendMode = suspendMode,
-        SuspendDelaySeconds = suspendDelaySeconds,
-        SuspendReasonCode = suspendReasonCode ?? string.Empty,
-        StopContinuationRequested = stopContinuationRequested,
-        StopContinuationPrompt = stopContinuationPrompt ?? string.Empty,
-        StopFollowUpStatus = stopFollowUpStatus ?? string.Empty
+        Settings = settings
     };
 
     public static LidGuardPipeResponse Failure(string message, int activeSessionCount = 0, bool runtimeUnavailable = false, LidSwitchState lidSwitchState = LidSwitchState.Unknown, int visibleDisplayMonitorCount = 0, string messageCode = "", string[] messageArguments = null) => new()

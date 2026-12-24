@@ -70,7 +70,7 @@ internal static class OpenCodeHookCommand
             if (OpenCodeHookEventNames.IsActivityEvent(hookEventName)) return await SendSessionStateRequestAsync(LidGuardPipeCommands.MarkSessionActive, hookEventName, hookInput, DescribeActivityReason(hookEventName, hookInput.ToolName));
             if (OpenCodeHookEventNames.IsSoftLockEvent(hookEventName)) return await SendSessionStateRequestAsync(LidGuardPipeCommands.MarkSessionSoftLocked, hookEventName, hookInput, hookEventName);
             if (OpenCodeHookEventNames.IsSoftLockClearEvent(hookEventName)) return await SendSessionStateRequestAsync(LidGuardPipeCommands.MarkSessionActive, hookEventName, hookInput, hookEventName);
-            if (OpenCodeHookEventNames.IsStopTrigger(hookEventName, hookInput)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, isProviderSessionEnd: IsNormalSessionEnd(hookEventName, hookInput), timing: timing);
+            if (OpenCodeHookEventNames.IsStopTrigger(hookEventName, hookInput)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, timing, new HookRuntimeRequestOptions { IsProviderSessionEnd = IsNormalSessionEnd(hookEventName, hookInput) });
 
             return 0;
         }
@@ -78,7 +78,7 @@ internal static class OpenCodeHookCommand
         protected override void AppendMessage(string message) => OpenCodeHookEventLog.AppendMessage(message);
 
         protected override void AppendRuntimeResult(string hookEventName, OpenCodeHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
-            OpenCodeHookEventLog.AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
+            OpenCodeHookEventLog.AppendRuntimeResult(hookInput, commandName, response, details);
 
         protected override string CreateSessionEndReason(string hookEventName, OpenCodeHookInput hookInput, string sessionEndReason)
         {

@@ -74,10 +74,30 @@ internal static class LidGuardNotificationApiEndpoints
             return;
         }
 
-        var normalizedUserInterfaceCulture = NormalizeWebhookUserInterfaceCulture(webhookRequest?.UserInterfaceCulture);
+        var webhookEventDraft = new WebhookEventDraft
+        {
+            EventType = eventType,
+            Reason = reason,
+            UserInterfaceCulture = NormalizeWebhookUserInterfaceCulture(webhookRequest?.UserInterfaceCulture),
+            SoftLockedSessionCount = softLockedSessionCount,
+            Provider = webhookRequest?.Provider?.Trim(),
+            ProviderName = webhookRequest?.ProviderName?.Trim(),
+            SessionIdentifier = webhookRequest?.SessionIdentifier?.Trim(),
+            StartedAtUtc = webhookRequest?.StartedAtUtc,
+            LastActivityAtUtc = webhookRequest?.LastActivityAtUtc,
+            EndedAtUtc = webhookRequest?.EndedAtUtc,
+            EndReason = webhookRequest?.EndReason?.Trim(),
+            ActiveSessionCount = webhookRequest?.ActiveSessionCount,
+            InputPromptPreview = webhookRequest?.InputPromptPreview?.Trim(),
+            LastAssistantMessage = webhookRequest?.LastAssistantMessage?.Trim(),
+            ReplyWaitSeconds = replyWaitSeconds,
+            ReplyDeadlineUtc = replyDeadlineUtc,
+            WorkingDirectory = webhookRequest?.WorkingDirectory?.Trim(),
+            TranscriptPath = webhookRequest?.TranscriptPath?.Trim()
+        };
         if (eventType.Equals(LidGuardWebhookEventTypes.StopFollowUp, StringComparison.Ordinal))
         {
-            var stopFollowUpRequestAcceptedResult = await webhookEventStore.InsertStopFollowUpAsync(eventType, reason, normalizedUserInterfaceCulture, softLockedSessionCount, webhookRequest?.Provider?.Trim(), webhookRequest?.ProviderName?.Trim(), webhookRequest?.SessionIdentifier?.Trim(), webhookRequest?.StartedAtUtc, webhookRequest?.LastActivityAtUtc, webhookRequest?.EndedAtUtc, webhookRequest?.EndReason?.Trim(), webhookRequest?.ActiveSessionCount, webhookRequest?.InputPromptPreview?.Trim(), webhookRequest?.LastAssistantMessage?.Trim(), replyWaitSeconds!.Value, replyDeadlineUtc!.Value, webhookRequest?.WorkingDirectory?.Trim(), webhookRequest?.TranscriptPath?.Trim(), cancellationToken);
+            var stopFollowUpRequestAcceptedResult = await webhookEventStore.InsertStopFollowUpAsync(webhookEventDraft, replyDeadlineUtc!.Value, cancellationToken);
             processingSignal.Signal();
             var pollPath = $"/api/follow-ups/{stopFollowUpRequestAcceptedResult.PublicIdentifier}/poll/{stopFollowUpRequestAcceptedResult.PollToken}";
             var acceptedResponse = new StopFollowUpWebhookAcceptedResponse
@@ -90,7 +110,7 @@ internal static class LidGuardNotificationApiEndpoints
             return;
         }
 
-        await webhookEventStore.InsertAsync(eventType, reason, normalizedUserInterfaceCulture, softLockedSessionCount, webhookRequest?.Provider?.Trim(), webhookRequest?.ProviderName?.Trim(), webhookRequest?.SessionIdentifier?.Trim(), webhookRequest?.StartedAtUtc, webhookRequest?.LastActivityAtUtc, webhookRequest?.EndedAtUtc, webhookRequest?.EndReason?.Trim(), webhookRequest?.ActiveSessionCount, webhookRequest?.InputPromptPreview?.Trim(), webhookRequest?.LastAssistantMessage?.Trim(), replyWaitSeconds, replyDeadlineUtc, webhookRequest?.WorkingDirectory?.Trim(), webhookRequest?.TranscriptPath?.Trim(), cancellationToken);
+        await webhookEventStore.InsertAsync(webhookEventDraft, cancellationToken);
         processingSignal.Signal();
         response.StatusCode = StatusCodes.Status202Accepted;
     }
@@ -101,7 +121,7 @@ internal static class LidGuardNotificationApiEndpoints
         var reply = replyRequest?.Reply?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(reply))
         {
-            var actionResult = new StopFollowUpActionResult(false, false, StopFollowUpRequestStatuses.Pending, LidGuardNotificationText.StopFollowUpReplyRequiredMessage, null, null, null);
+            var actionResult = new StopFollowUpActionResult { Succeeded = false, Status = StopFollowUpRequestStatuses.Pending, Message = LidGuardNotificationText.StopFollowUpReplyRequiredMessage };
             await WriteJsonAsync(response, CreateActionResponse(actionResult), LidGuardNotificationsJsonSerializerContext.Default.StopFollowUpActionResponse, StatusCodes.Status400BadRequest, cancellationToken);
             return;
         }
@@ -110,7 +130,15 @@ internal static class LidGuardNotificationApiEndpoints
         if (!submissionResult.Succeeded)
         {
             var state = await webhookEventStore.GetStopFollowUpActionStateAsync(publicIdentifier, submissionResult.Message, cancellationToken);
-            var actionResult = new StopFollowUpActionResult(false, false, submissionResult.Status, submissionResult.Message, state.DeadlineAtUtc, state.MaximumDeadlineAtUtc, state.ConsumedAtUtc);
+            var actionResult = new StopFollowUpActionResult
+            {
+                Succeeded = false,
+                Status = submissionResult.Status,
+                Message = submissionResult.Message,
+                DeadlineAtUtc = state.DeadlineAtUtc,
+                MaximumDeadlineAtUtc = state.MaximumDeadlineAtUtc,
+                ConsumedAtUtc = state.ConsumedAtUtc
+            };
             await WriteJsonAsync(response, CreateActionResponse(actionResult), LidGuardNotificationsJsonSerializerContext.Default.StopFollowUpActionResponse, GetActionFailureStatusCode(submissionResult.Status), cancellationToken);
             return;
         }
@@ -128,7 +156,12 @@ internal static class LidGuardNotificationApiEndpoints
         var extendMinutes = extendRequest?.ExtendMinutes ?? StopFollowUpTiming.DefaultExtensionMinutes;
         if (extendMinutes is < StopFollowUpTiming.MinimumExtensionMinutes or > StopFollowUpTiming.MaximumExtensionMinutes)
         {
-            var actionResult = new StopFollowUpActionResult(false, false, StopFollowUpRequestStatuses.Pending, LidGuardNotificationText.StopFollowUpExtendValidationMessage(StopFollowUpTiming.MinimumExtensionMinutes, StopFollowUpTiming.MaximumExtensionMinutes), null, null, null);
+            var actionResult = new StopFollowUpActionResult
+            {
+                Succeeded = false,
+                Status = StopFollowUpRequestStatuses.Pending,
+                Message = LidGuardNotificationText.StopFollowUpExtendValidationMessage(StopFollowUpTiming.MinimumExtensionMinutes, StopFollowUpTiming.MaximumExtensionMinutes)
+            };
             await WriteJsonAsync(response, CreateActionResponse(actionResult), LidGuardNotificationsJsonSerializerContext.Default.StopFollowUpActionResponse, StatusCodes.Status400BadRequest, cancellationToken);
             return;
         }
@@ -146,7 +179,15 @@ internal static class LidGuardNotificationApiEndpoints
     {
         var cancellationResult = await webhookEventStore.CancelStopFollowUpAsync(publicIdentifier, cancellationToken);
         var state = await webhookEventStore.GetStopFollowUpActionStateAsync(publicIdentifier, cancellationResult.Succeeded ? LidGuardNotificationText.StopFollowUpCancelSucceededMessage : cancellationResult.Message, cancellationToken);
-        var actionResult = new StopFollowUpActionResult(cancellationResult.Succeeded, false, string.IsNullOrWhiteSpace(cancellationResult.Status) ? state.Status : cancellationResult.Status, cancellationResult.Succeeded ? LidGuardNotificationText.StopFollowUpCancelSucceededMessage : cancellationResult.Message, state.DeadlineAtUtc, state.MaximumDeadlineAtUtc, state.ConsumedAtUtc);
+        var actionResult = new StopFollowUpActionResult
+        {
+            Succeeded = cancellationResult.Succeeded,
+            Status = string.IsNullOrWhiteSpace(cancellationResult.Status) ? state.Status : cancellationResult.Status,
+            Message = cancellationResult.Succeeded ? LidGuardNotificationText.StopFollowUpCancelSucceededMessage : cancellationResult.Message,
+            DeadlineAtUtc = state.DeadlineAtUtc,
+            MaximumDeadlineAtUtc = state.MaximumDeadlineAtUtc,
+            ConsumedAtUtc = state.ConsumedAtUtc
+        };
         var statusCode = cancellationResult.Succeeded ? StatusCodes.Status200OK : GetActionFailureStatusCode(cancellationResult.Status);
         await WriteJsonAsync(response, CreateActionResponse(actionResult), LidGuardNotificationsJsonSerializerContext.Default.StopFollowUpActionResponse, statusCode, cancellationToken);
     }

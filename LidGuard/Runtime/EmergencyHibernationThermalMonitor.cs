@@ -68,6 +68,21 @@ internal sealed class EmergencyHibernationThermalMonitor(Func<EmergencyHibernati
     }
 }
 
-internal readonly record struct EmergencyHibernationThermalMonitorState(bool ProtectionApplied, bool EmergencyHibernationOnHighTemperature, bool ClosedLidPolicyActive, LidSwitchState LidSwitchState, int VisibleDisplayMonitorCount, EmergencyHibernationTemperatureMode TemperatureMode, int EmergencyHibernationTemperatureCelsius);
+internal readonly record struct EmergencyHibernationThermalMonitorState
+{
+    public required bool ProtectionApplied { get; init; }
+
+    public required bool EmergencyHibernationOnHighTemperature { get; init; }
+
+    public required bool ClosedLidPolicyActive { get; init; }
+
+    public required LidSwitchState LidSwitchState { get; init; }
+
+    public required int VisibleDisplayMonitorCount { get; init; }
+
+    public required EmergencyHibernationTemperatureMode TemperatureMode { get; init; }
+
+    public required int EmergencyHibernationTemperatureCelsius { get; init; }
+}
 
 internal readonly record struct EmergencyHibernationThermalThresholdReachedContext(int ObservedTemperatureCelsius, int ThresholdTemperatureCelsius, EmergencyHibernationTemperatureMode ObservedTemperatureMode);

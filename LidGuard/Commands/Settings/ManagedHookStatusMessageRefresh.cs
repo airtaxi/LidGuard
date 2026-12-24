@@ -13,8 +13,6 @@ public sealed class ManagedHookStatusMessageRefreshResult
 
 internal static class ManagedHookStatusMessageRefresh
 {
-    private delegate bool TryRefreshManagedHookConfiguration(string content, out string updatedContent, out bool changed, out string message);
-
     public static ManagedHookStatusMessageRefreshResult RefreshInstalledManagedHooks()
     {
         var changedProviderNames = new List<string>();
@@ -50,7 +48,7 @@ internal static class ManagedHookStatusMessageRefresh
         }
 
         var hookCommand = HookCommandUtilities.CreateHookCommand(request.HookExecutablePath, request.HookCommandName);
-        RefreshConfigurationFile(providerDisplayName, request.ConfigurationFilePath, CreateLocalRefreshDelegate(provider, hookCommand), changedProviderNames, warningMessages);
+        RefreshConfigurationFile(providerDisplayName, request.ConfigurationFilePath, content => RefreshManagedHooks(provider, content, hookCommand, HookCommandUtilities.GetCommandHookShellNameForCurrentPlatform()), changedProviderNames, warningMessages);
     }
 
 #if LIDGUARD_WINDOWS
@@ -111,15 +109,15 @@ internal static class ManagedHookStatusMessageRefresh
 
         var hookCommandName = WslCommandUtilities.GetHookCommandName(provider);
         var hookCommand = WslCommandUtilities.CreateWslLidGuardCommand(wslExecutablePath, hookCommandName);
-        var refreshDelegate = CreateWslRefreshDelegate(provider, hookCommand);
-        if (!refreshDelegate(originalContent, out var updatedContent, out var changed, out var refreshMessage))
+        var contentUpdate = RefreshManagedHooks(provider, originalContent, hookCommand, HookCommandUtilities.BashShellName);
+        if (!contentUpdate.Succeeded)
         {
-            warningMessages.Add($"{providerDisplayName}: {refreshMessage}");
+            warningMessages.Add($"{providerDisplayName}: {contentUpdate.Message}");
             return;
         }
 
-        if (!changed) return;
-        if (!WslCommandUtilities.TryWriteTextFile(distroName, configurationFilePath, updatedContent, out var writeMessage))
+        if (!contentUpdate.Changed) return;
+        if (!WslCommandUtilities.TryWriteTextFile(distroName, configurationFilePath, contentUpdate.UpdatedContent, out var writeMessage))
         {
             warningMessages.Add($"{providerDisplayName}: {writeMessage}");
             return;
@@ -129,72 +127,28 @@ internal static class ManagedHookStatusMessageRefresh
     }
 #endif
 
-    private static TryRefreshManagedHookConfiguration CreateLocalRefreshDelegate(AgentProvider provider, string hookCommand)
+    private static ManagedHookContentUpdate RefreshManagedHooks(AgentProvider provider, string content, string hookCommand, string hookShellName) => provider switch
     {
-        return provider switch
-        {
-            AgentProvider.Codex => (string content, out string updatedContent, out bool changed, out string message)
-                => CodexHookConfigTomlDocument.TryRefreshManagedHookConfiguration(content, hookCommand, true, out updatedContent, out changed, out message),
-            AgentProvider.Claude => (string content, out string updatedContent, out bool changed, out string message)
-                => ClaudeHookSettingsJsonDocument.TryRefreshManagedHooks(content, hookCommand, HookCommandUtilities.GetCommandHookShellNameForCurrentPlatform(), true, out updatedContent, out changed, out message),
-            AgentProvider.GitHubCopilot => (string content, out string updatedContent, out bool changed, out string message)
-                => GitHubCopilotHookConfigurationJsonDocument.TryRefreshManagedHooks(content, GitHubCopilotHookConfigurationJsonDocument.CreateManagedHookCommands(hookCommand), HookCommandUtilities.GetCommandHookShellNameForCurrentPlatform(), true, out updatedContent, out changed, out message),
-            _ => UnsupportedRefreshDelegate()
-        };
-    }
+        AgentProvider.Codex => CodexHookConfigTomlDocument.RefreshManagedHooks(content, hookCommand, true),
+        AgentProvider.Claude => ClaudeHookSettingsJsonDocument.RefreshManagedHooks(content, hookCommand, hookShellName, true),
+        AgentProvider.GitHubCopilot => GitHubCopilotHookConfigurationJsonDocument.RefreshManagedHooks(content, GitHubCopilotHookConfigurationJsonDocument.CreateManagedHookCommands(hookCommand), hookShellName, true),
+        _ => ManagedHookContentUpdate.Failure(LocalizationService.GetString("ManagementUnsupportedHookManagement"))
+    };
 
-#if LIDGUARD_WINDOWS
-    private static TryRefreshManagedHookConfiguration CreateWslRefreshDelegate(AgentProvider provider, string hookCommand)
-    {
-        return provider switch
-        {
-            AgentProvider.Codex => (string content, out string updatedContent, out bool changed, out string message)
-                => CodexHookConfigTomlDocument.TryRefreshManagedHookConfiguration(content, hookCommand, true, out updatedContent, out changed, out message),
-            AgentProvider.Claude => (string content, out string updatedContent, out bool changed, out string message)
-                => ClaudeHookSettingsJsonDocument.TryRefreshManagedHooks(
-                    content,
-                    hookCommand,
-                    HookCommandUtilities.BashShellName,
-                    true,
-                    out updatedContent,
-                    out changed,
-                    out message),
-            AgentProvider.GitHubCopilot => (string content, out string updatedContent, out bool changed, out string message)
-                => GitHubCopilotHookConfigurationJsonDocument.TryRefreshManagedHooks(
-                    content,
-                    GitHubCopilotHookConfigurationJsonDocument.CreateManagedHookCommands(hookCommand),
-                    HookCommandUtilities.BashShellName,
-                    true,
-                    out updatedContent,
-                    out changed,
-                    out message),
-            _ => UnsupportedRefreshDelegate()
-        };
-    }
-#endif
-
-    private static TryRefreshManagedHookConfiguration UnsupportedRefreshDelegate() => (string content, out string updatedContent, out bool changed, out string message) =>
-        {
-            updatedContent = content;
-            changed = false;
-            message = LocalizationService.GetString("ManagementUnsupportedHookManagement");
-            return false;
-        };
-
-    private static void RefreshConfigurationFile(string providerDisplayName, string configurationFilePath, TryRefreshManagedHookConfiguration tryRefreshManagedHookConfiguration, List<string> changedProviderNames, List<string> warningMessages)
+    private static void RefreshConfigurationFile(string providerDisplayName, string configurationFilePath, Func<string, ManagedHookContentUpdate> refreshManagedHooks, List<string> changedProviderNames, List<string> warningMessages)
     {
         try
         {
-            var originalContent = File.ReadAllText(configurationFilePath);
-            if (!tryRefreshManagedHookConfiguration(originalContent, out var updatedContent, out var changed, out var message))
+            var contentUpdate = refreshManagedHooks(File.ReadAllText(configurationFilePath));
+            if (!contentUpdate.Succeeded)
             {
-                warningMessages.Add($"{providerDisplayName}: {message}");
+                warningMessages.Add($"{providerDisplayName}: {contentUpdate.Message}");
                 return;
             }
 
-            if (!changed) return;
+            if (!contentUpdate.Changed) return;
 
-            File.WriteAllText(configurationFilePath, updatedContent);
+            File.WriteAllText(configurationFilePath, contentUpdate.UpdatedContent);
             changedProviderNames.Add(providerDisplayName);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException) { warningMessages.Add($"{providerDisplayName}: {exception.Message}"); }

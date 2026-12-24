@@ -82,8 +82,9 @@ public abstract class HookInstallerBase : IHookInstaller
 
         var originalContent = File.ReadAllText(normalizedRequest.ConfigurationFilePath);
         var currentInspection = Inspect(normalizedRequest);
-        if (!TryCreateRemovedContent(originalContent, out var updatedContent, out var changed, out var updateMessage)) return HookInstallationResult.Failure(currentInspection, updateMessage);
-        if (!changed) return HookInstallationResult.Success(currentInspection, false, CreateNoManagedHookFoundMessage());
+        var contentUpdate = CreateRemovedContent(originalContent);
+        if (!contentUpdate.Succeeded) return HookInstallationResult.Failure(currentInspection, contentUpdate.Message);
+        if (!contentUpdate.Changed) return HookInstallationResult.Success(currentInspection, false, CreateNoManagedHookFoundMessage());
 
         var backupFilePath = string.Empty;
         if (normalizedRequest.CreateBackup)
@@ -92,8 +93,8 @@ public abstract class HookInstallerBase : IHookInstaller
             File.Copy(normalizedRequest.ConfigurationFilePath, backupFilePath, false);
         }
 
-        if (ShouldDeleteConfigurationFileWhenRemoved && string.IsNullOrWhiteSpace(updatedContent)) File.Delete(normalizedRequest.ConfigurationFilePath);
-        else File.WriteAllText(normalizedRequest.ConfigurationFilePath, updatedContent);
+        if (ShouldDeleteConfigurationFileWhenRemoved && string.IsNullOrWhiteSpace(contentUpdate.UpdatedContent)) File.Delete(normalizedRequest.ConfigurationFilePath);
+        else File.WriteAllText(normalizedRequest.ConfigurationFilePath, contentUpdate.UpdatedContent);
 
         var inspection = Inspect(normalizedRequest);
         return HookInstallationResult.Success(inspection, true, CreateRemovedMessage(), backupFilePath);
@@ -117,7 +118,7 @@ public abstract class HookInstallerBase : IHookInstaller
 
     protected abstract bool TryCreateInstalledContent(string originalContent, string hookCommand, out string updatedContent, out string message);
 
-    protected abstract bool TryCreateRemovedContent(string originalContent, out string updatedContent, out bool changed, out string message);
+    protected abstract ManagedHookContentUpdate CreateRemovedContent(string originalContent);
 
     protected virtual HookInstallationInspection AddProviderSpecificInspectionDetails(HookInstallationRequest request, HookInstallationInspection inspection) => inspection;
 

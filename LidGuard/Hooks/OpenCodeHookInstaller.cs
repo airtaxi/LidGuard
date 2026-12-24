@@ -58,5 +58,5 @@ public sealed class OpenCodeHookInstaller : HookInstallerBase
         return true;
     }
 
-    protected override bool TryCreateRemovedContent(string originalContent, out string updatedContent, out bool changed, out string message) => OpenCodeHookPluginDocument.TryRemoveManagedPlugin(originalContent, out updatedContent, out changed, out message);
+    protected override ManagedHookContentUpdate CreateRemovedContent(string originalContent) => OpenCodeHookPluginDocument.RemoveManagedPlugin(originalContent);
 }

@@ -1,3 +1,5 @@
+using LidGuard.Ipc;
+
 namespace LidGuard.Hooks;
 
 public static class OpenCodeHookEventLog
@@ -16,11 +18,11 @@ public static class OpenCodeHookEventLog
         return s_eventLog.AppendReceived(hookInput.HookEventName, hookInput, details, hookInput.HookEventName.Equals(OpenCodeHookEventNames.ChatMessage, StringComparison.Ordinal));
     }
 
-    public static TimeSpan AppendRuntimeResult(OpenCodeHookInput hookInput, string commandName, bool succeeded, bool runtimeUnavailable, int activeSessionCount, string message, string timingDetails = "")
+    internal static TimeSpan AppendRuntimeResult(OpenCodeHookInput hookInput, string commandName, LidGuardPipeResponse response, string timingDetails = "")
     {
         ArgumentNullException.ThrowIfNull(hookInput);
 
-        return s_eventLog.AppendRuntimeResult(hookInput.HookEventName, hookInput, commandName, succeeded, runtimeUnavailable, activeSessionCount, message, timingDetails);
+        return s_eventLog.AppendRuntimeResult(hookInput.HookEventName, hookInput, commandName, response, timingDetails);
     }
 
     public static string GetDefaultLogFilePath() => s_eventLog.GetDefaultLogFilePath();

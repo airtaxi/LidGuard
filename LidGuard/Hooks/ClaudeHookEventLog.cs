@@ -1,3 +1,5 @@
+using LidGuard.Ipc;
+
 namespace LidGuard.Hooks;
 
 public static class ClaudeHookEventLog
@@ -16,11 +18,11 @@ public static class ClaudeHookEventLog
         return s_eventLog.AppendReceived(hookInput.HookEventName, hookInput, details, IsUserPromptSubmitEvent(hookInput.HookEventName));
     }
 
-    public static TimeSpan AppendRuntimeResult(ClaudeHookInput hookInput, string commandName, bool succeeded, bool runtimeUnavailable, int activeSessionCount, string message, string timingDetails = "")
+    internal static TimeSpan AppendRuntimeResult(ClaudeHookInput hookInput, string commandName, LidGuardPipeResponse response, string timingDetails = "")
     {
         ArgumentNullException.ThrowIfNull(hookInput);
 
-        return s_eventLog.AppendRuntimeResult(hookInput.HookEventName, hookInput, commandName, succeeded, runtimeUnavailable, activeSessionCount, message, timingDetails);
+        return s_eventLog.AppendRuntimeResult(hookInput.HookEventName, hookInput, commandName, response, timingDetails);
     }
 
     public static void AppendMessage(string message) => s_eventLog.AppendMessage(message);

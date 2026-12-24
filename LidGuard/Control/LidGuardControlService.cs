@@ -23,7 +23,17 @@ public sealed class LidGuardControlService(IPostStopSuspendSoundPlayer postStopS
     }
 
     public Task<LidGuardOperationResult<LidGuardSessionCommandOutcome>> ClearSessionSoftLockAsync(string sessionIdentifier, AgentProvider provider, string providerName = "", string sessionStateReason = "", CancellationToken cancellationToken = default)
-        => SendSessionCommandAsync(LidGuardPipeCommands.MarkSessionActive, provider, providerName, sessionIdentifier, string.Empty, 0, sessionStateReason, false, string.Empty, false, false, false, cancellationToken);
+    {
+        var commandRequest = new LidGuardSessionCommandRequest
+        {
+            CommandName = LidGuardPipeCommands.MarkSessionActive,
+            Provider = provider,
+            ProviderName = providerName,
+            SessionIdentifier = sessionIdentifier,
+            SessionStateReason = sessionStateReason
+        };
+        return SendSessionCommandAsync(commandRequest, cancellationToken);
+    }
 
     public async Task<LidGuardOperationResult<LidGuardSessionRemovalOutcome>> RemoveSessionAsync(string sessionIdentifier, AgentProvider? provider = null, string providerName = "", CancellationToken cancellationToken = default)
     {
@@ -64,13 +74,48 @@ public sealed class LidGuardControlService(IPostStopSuspendSoundPlayer postStopS
     }
 
     public Task<LidGuardOperationResult<LidGuardSessionCommandOutcome>> SetSessionSoftLockAsync(string sessionIdentifier, AgentProvider provider, string providerName = "", string sessionStateReason = "", CancellationToken cancellationToken = default)
-        => SendSessionCommandAsync(LidGuardPipeCommands.MarkSessionSoftLocked, provider, providerName, sessionIdentifier, string.Empty, 0, sessionStateReason, false, string.Empty, false, false, false, cancellationToken);
+    {
+        var commandRequest = new LidGuardSessionCommandRequest
+        {
+            CommandName = LidGuardPipeCommands.MarkSessionSoftLocked,
+            Provider = provider,
+            ProviderName = providerName,
+            SessionIdentifier = sessionIdentifier,
+            SessionStateReason = sessionStateReason
+        };
+        return SendSessionCommandAsync(commandRequest, cancellationToken);
+    }
 
     public Task<LidGuardOperationResult<LidGuardSessionCommandOutcome>> StartSessionAsync(string sessionIdentifier, AgentProvider provider, string providerName = "", string workingDirectory = "", int watchedProcessIdentifier = 0, CancellationToken cancellationToken = default)
-        => SendSessionCommandAsync(LidGuardPipeCommands.Start, provider, providerName, sessionIdentifier, workingDirectory, watchedProcessIdentifier, string.Empty, false, string.Empty, true, true, false, cancellationToken);
+    {
+        var commandRequest = new LidGuardSessionCommandRequest
+        {
+            CommandName = LidGuardPipeCommands.Start,
+            Provider = provider,
+            ProviderName = providerName,
+            SessionIdentifier = sessionIdentifier,
+            WorkingDirectory = workingDirectory,
+            WatchedProcessIdentifier = watchedProcessIdentifier,
+            IncludeStoredSettings = true,
+            StartRuntimeIfUnavailable = true
+        };
+        return SendSessionCommandAsync(commandRequest, cancellationToken);
+    }
 
     public Task<LidGuardOperationResult<LidGuardSessionCommandOutcome>> StopSessionAsync(string sessionIdentifier, AgentProvider provider, string providerName = "", bool isProviderSessionEnd = false, string sessionEndReason = "", CancellationToken cancellationToken = default)
-        => SendSessionCommandAsync(LidGuardPipeCommands.Stop, provider, providerName, sessionIdentifier, string.Empty, 0, string.Empty, isProviderSessionEnd, sessionEndReason, false, false, true, cancellationToken);
+    {
+        var commandRequest = new LidGuardSessionCommandRequest
+        {
+            CommandName = LidGuardPipeCommands.Stop,
+            Provider = provider,
+            ProviderName = providerName,
+            SessionIdentifier = sessionIdentifier,
+            IsProviderSessionEnd = isProviderSessionEnd,
+            SessionEndReason = sessionEndReason,
+            AllowRuntimeUnavailableAsSuccess = true
+        };
+        return SendSessionCommandAsync(commandRequest, cancellationToken);
+    }
 
     public async Task<LidGuardOperationResult<LidGuardSettingsUpdateOutcome>> UpdateSettingsAsync(LidGuardSettingsPatch settingsPatch, CancellationToken cancellationToken = default)
     {
@@ -242,37 +287,37 @@ public sealed class LidGuardControlService(IPostStopSuspendSoundPlayer postStopS
 
     private static string NormalizePowerRequestReason(string powerRequestReason) => string.IsNullOrWhiteSpace(powerRequestReason) ? PowerRequestOptions.Default.Reason : powerRequestReason;
 
-    private async Task<LidGuardOperationResult<LidGuardSessionCommandOutcome>> SendSessionCommandAsync(string commandName, AgentProvider provider, string providerName, string sessionIdentifier, string workingDirectory, int watchedProcessIdentifier, string sessionStateReason, bool isProviderSessionEnd, string sessionEndReason, bool includeStoredSettings, bool startRuntimeIfUnavailable, bool allowRuntimeUnavailableAsSuccess, CancellationToken cancellationToken)
+    private async Task<LidGuardOperationResult<LidGuardSessionCommandOutcome>> SendSessionCommandAsync(LidGuardSessionCommandRequest commandRequest, CancellationToken cancellationToken)
     {
-        if (!TryValidateSessionCommandArguments(provider, providerName, sessionIdentifier, out var message)) return LidGuardOperationResult<LidGuardSessionCommandOutcome>.Failure(message);
+        if (!TryValidateSessionCommandArguments(commandRequest.Provider, commandRequest.ProviderName, commandRequest.SessionIdentifier, out var message)) return LidGuardOperationResult<LidGuardSessionCommandOutcome>.Failure(message);
 
         if (!LidGuardSettingsStore.TryLoadOrCreate(out var storedSettings, out message)) return LidGuardOperationResult<LidGuardSessionCommandOutcome>.Failure(message);
 
         var normalizedStoredSettings = LidGuardSettings.Normalize(storedSettings);
-        var normalizedProviderName = AgentProviderDisplay.NormalizeProviderName(provider, providerName);
+        var normalizedProviderName = AgentProviderDisplay.NormalizeProviderName(commandRequest.Provider, commandRequest.ProviderName);
         var request = new LidGuardPipeRequest
         {
-            Command = commandName,
-            Provider = provider,
+            Command = commandRequest.CommandName,
+            Provider = commandRequest.Provider,
             ProviderName = normalizedProviderName,
-            SessionIdentifier = sessionIdentifier,
-            IsProviderSessionEnd = isProviderSessionEnd,
-            SessionEndReason = sessionEndReason ?? string.Empty,
-            WatchedProcessIdentifier = watchedProcessIdentifier,
-            SessionStateReason = sessionStateReason ?? string.Empty,
-            WorkingDirectory = workingDirectory ?? string.Empty,
-            HasSettings = includeStoredSettings,
+            SessionIdentifier = commandRequest.SessionIdentifier,
+            IsProviderSessionEnd = commandRequest.IsProviderSessionEnd,
+            SessionEndReason = commandRequest.SessionEndReason ?? string.Empty,
+            WatchedProcessIdentifier = commandRequest.WatchedProcessIdentifier,
+            SessionStateReason = commandRequest.SessionStateReason ?? string.Empty,
+            WorkingDirectory = commandRequest.WorkingDirectory ?? string.Empty,
+            HasSettings = commandRequest.IncludeStoredSettings,
             Settings = normalizedStoredSettings
         };
 
-        var response = await _runtimeClient.SendAsync(request, startRuntimeIfUnavailable, cancellationToken);
-        if (!response.Succeeded && !(allowRuntimeUnavailableAsSuccess && response.RuntimeUnavailable)) return LidGuardOperationResult<LidGuardSessionCommandOutcome>.Failure(response.Message);
+        var response = await _runtimeClient.SendAsync(request, commandRequest.StartRuntimeIfUnavailable, cancellationToken);
+        if (!response.Succeeded && !(commandRequest.AllowRuntimeUnavailableAsSuccess && response.RuntimeUnavailable)) return LidGuardOperationResult<LidGuardSessionCommandOutcome>.Failure(response.Message);
 
         var commandOutcome = new LidGuardSessionCommandOutcome
         {
-            RequestedCommand = commandName,
-            RequestedSessionIdentifier = sessionIdentifier,
-            RequestedProvider = provider,
+            RequestedCommand = commandRequest.CommandName,
+            RequestedSessionIdentifier = commandRequest.SessionIdentifier,
+            RequestedProvider = commandRequest.Provider,
             RequestedProviderName = normalizedProviderName,
             RuntimeMessage = response.Message,
             Snapshot = CreateSnapshot(normalizedStoredSettings, response)

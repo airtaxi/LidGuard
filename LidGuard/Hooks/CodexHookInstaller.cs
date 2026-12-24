@@ -40,13 +40,7 @@ public sealed class CodexHookInstaller : HookInstallerBase
         return true;
     }
 
-    protected override bool TryCreateRemovedContent(string originalContent, out string updatedContent, out bool changed, out string message)
-    {
-        updatedContent = CodexHookConfigTomlDocument.RemoveManagedHookBlock(originalContent);
-        changed = !string.Equals(originalContent, updatedContent, StringComparison.Ordinal);
-        message = string.Empty;
-        return true;
-    }
+    protected override ManagedHookContentUpdate CreateRemovedContent(string originalContent) => CodexHookConfigTomlDocument.RemoveManagedHooks(originalContent);
 
     protected override bool ShouldSkipInstall(HookInstallationInspection currentInspection, out string message)
     {

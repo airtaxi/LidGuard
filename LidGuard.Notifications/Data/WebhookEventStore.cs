@@ -8,84 +8,14 @@ namespace LidGuard.Notifications.Data;
 
 internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactory)
 {
-    public async Task<long> InsertAsync(string eventType, string reason, string? userInterfaceCulture, int? softLockedSessionCount, string? provider, string? providerName, string? sessionIdentifier, DateTimeOffset? startedAtUtc, DateTimeOffset? lastActivityAtUtc, DateTimeOffset? endedAtUtc, string? endReason, int? activeSessionCount, string? inputPromptPreview, string? lastAssistantMessage, int? replyWaitSeconds, DateTimeOffset? replyDeadlineUtc, string? workingDirectory, string? transcriptPath, CancellationToken cancellationToken)
+    public async Task<long> InsertAsync(WebhookEventDraft webhookEventDraft, CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        var now = DateTimeOffset.UtcNow;
         await using var connection = await connectionFactory.OpenConnectionAsync(cancellationToken);
-        using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO WebhookEvents (
-                EventType,
-                Reason,
-                UserInterfaceCulture,
-                SoftLockedSessionCount,
-                Provider,
-                ProviderName,
-                SessionIdentifier,
-                StartedAtUtc,
-                LastActivityAtUtc,
-                EndedAtUtc,
-                EndReason,
-                ActiveSessionCount,
-                InputPromptPreview,
-                LastResponse,
-                ReplyWaitSeconds,
-                ReplyDeadlineUtc,
-                WorkingDirectory,
-                TranscriptPath,
-                ReceivedAtUtc,
-                Status
-            )
-            VALUES (
-                $eventType,
-                $reason,
-                $userInterfaceCulture,
-                $softLockedSessionCount,
-                $provider,
-                $providerName,
-                $sessionIdentifier,
-                $startedAtUtc,
-                $lastActivityAtUtc,
-                $endedAtUtc,
-                $endReason,
-                $activeSessionCount,
-                $inputPromptPreview,
-                $lastResponse,
-                $replyWaitSeconds,
-                $replyDeadlineUtc,
-                $workingDirectory,
-                $transcriptPath,
-                $receivedAtUtc,
-                $status
-            )
-            RETURNING Id;
-            """;
-        command.Parameters.AddWithValue("$eventType", eventType);
-        command.Parameters.AddWithValue("$reason", reason);
-        command.Parameters.AddWithValue("$userInterfaceCulture", ToDatabaseValue(userInterfaceCulture));
-        command.Parameters.AddWithValue("$softLockedSessionCount", ToDatabaseValue(softLockedSessionCount));
-        command.Parameters.AddWithValue("$provider", ToDatabaseValue(provider));
-        command.Parameters.AddWithValue("$providerName", ToDatabaseValue(providerName));
-        command.Parameters.AddWithValue("$sessionIdentifier", ToDatabaseValue(sessionIdentifier));
-        command.Parameters.AddWithValue("$startedAtUtc", ToDatabaseValue(startedAtUtc));
-        command.Parameters.AddWithValue("$lastActivityAtUtc", ToDatabaseValue(lastActivityAtUtc));
-        command.Parameters.AddWithValue("$endedAtUtc", ToDatabaseValue(endedAtUtc));
-        command.Parameters.AddWithValue("$endReason", ToDatabaseValue(endReason));
-        command.Parameters.AddWithValue("$activeSessionCount", ToDatabaseValue(activeSessionCount));
-        command.Parameters.AddWithValue("$inputPromptPreview", ToDatabaseValue(inputPromptPreview));
-        command.Parameters.AddWithValue("$lastResponse", ToDatabaseValue(lastAssistantMessage));
-        command.Parameters.AddWithValue("$replyWaitSeconds", ToDatabaseValue(replyWaitSeconds));
-        command.Parameters.AddWithValue("$replyDeadlineUtc", ToDatabaseValue(replyDeadlineUtc));
-        command.Parameters.AddWithValue("$workingDirectory", ToDatabaseValue(workingDirectory));
-        command.Parameters.AddWithValue("$transcriptPath", ToDatabaseValue(transcriptPath));
-        command.Parameters.AddWithValue("$receivedAtUtc", now);
-        command.Parameters.AddWithValue("$status", WebhookEventStatuses.Pending);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        return await InsertWebhookEventAsync(connection, null, webhookEventDraft, now, cancellationToken);
     }
 
-    public async Task<StopFollowUpRequestAcceptedResult> InsertStopFollowUpAsync(string eventType, string reason, string? userInterfaceCulture, int? softLockedSessionCount, string? provider, string? providerName, string? sessionIdentifier, DateTimeOffset? startedAtUtc, DateTimeOffset? lastActivityAtUtc, DateTimeOffset? endedAtUtc, string? endReason, int? activeSessionCount, string? inputPromptPreview, string? lastAssistantMessage, int replyWaitSeconds, DateTimeOffset replyDeadlineUtc, string? workingDirectory, string? transcriptPath, CancellationToken cancellationToken)
+    public async Task<StopFollowUpRequestAcceptedResult> InsertStopFollowUpAsync(WebhookEventDraft webhookEventDraft, DateTimeOffset replyDeadlineUtc, CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
         var publicIdentifier = Guid.NewGuid().ToString("N");
@@ -95,7 +25,7 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
 
         await using var connection = await connectionFactory.OpenConnectionAsync(cancellationToken);
         using var transaction = connection.BeginTransaction();
-        var webhookEventIdentifier = await InsertWebhookEventAsync(connection, transaction, eventType, reason, userInterfaceCulture, softLockedSessionCount, provider, providerName, sessionIdentifier, startedAtUtc, lastActivityAtUtc, endedAtUtc, endReason, activeSessionCount, inputPromptPreview, lastAssistantMessage, replyWaitSeconds, replyDeadlineUtc, workingDirectory, transcriptPath, now, cancellationToken);
+        var webhookEventIdentifier = await InsertWebhookEventAsync(connection, transaction, webhookEventDraft, now, cancellationToken);
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
@@ -190,7 +120,34 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
             using var reader = await selectCommand.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                events.Add(new PendingWebhookEvent(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), reader.IsDBNull(9) ? null : DateTimeOffset.Parse(reader.GetString(9), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), reader.IsDBNull(10) ? null : DateTimeOffset.Parse(reader.GetString(10), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), reader.IsDBNull(11) ? null : reader.GetString(11), reader.IsDBNull(12) ? null : reader.GetInt32(12), reader.IsDBNull(13) ? null : reader.GetString(13), reader.IsDBNull(14) ? null : reader.GetString(14), reader.IsDBNull(15) ? null : reader.GetInt32(15), reader.IsDBNull(16) ? null : DateTimeOffset.Parse(reader.GetString(16), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), reader.IsDBNull(17) ? null : reader.GetString(17), reader.IsDBNull(18) ? null : reader.GetString(18), reader.IsDBNull(19) ? null : reader.GetString(19), reader.IsDBNull(20) ? null : reader.GetString(20), reader.IsDBNull(21) ? null : reader.GetString(21), DateTimeOffset.Parse(reader.GetString(22), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), Convert.ToInt32(reader.GetValue(23), CultureInfo.InvariantCulture) + 1));
+                var pendingWebhookEvent = new PendingWebhookEvent
+                {
+                    WebhookEventIdentifier = reader.GetInt64(0),
+                    EventType = reader.GetString(1),
+                    Reason = reader.GetString(2),
+                    UserInterfaceCulture = GetNullableString(reader, 3),
+                    SoftLockedSessionCount = GetNullableInt32(reader, 4),
+                    Provider = GetNullableString(reader, 5),
+                    ProviderName = GetNullableString(reader, 6),
+                    SessionIdentifier = GetNullableString(reader, 7),
+                    StartedAtUtc = GetNullableTimestamp(reader, 8),
+                    LastActivityAtUtc = GetNullableTimestamp(reader, 9),
+                    EndedAtUtc = GetNullableTimestamp(reader, 10),
+                    EndReason = GetNullableString(reader, 11),
+                    ActiveSessionCount = GetNullableInt32(reader, 12),
+                    InputPromptPreview = GetNullableString(reader, 13),
+                    LastAssistantMessage = GetNullableString(reader, 14),
+                    ReplyWaitSeconds = GetNullableInt32(reader, 15),
+                    ReplyDeadlineUtc = GetNullableTimestamp(reader, 16),
+                    WorkingDirectory = GetNullableString(reader, 17),
+                    TranscriptPath = GetNullableString(reader, 18),
+                    StopFollowUpPublicIdentifier = GetNullableString(reader, 19),
+                    StopFollowUpStatus = GetNullableString(reader, 20),
+                    StopFollowUpReplyText = GetNullableString(reader, 21),
+                    ReceivedAtUtc = GetTimestamp(reader, 22),
+                    AttemptCount = GetInt32(reader, 23) + 1
+                };
+                events.Add(pendingWebhookEvent);
             }
         }
 
@@ -330,10 +287,15 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
 
     public async Task<StopFollowUpActionResult> ExtendStopFollowUpAsync(string publicIdentifier, int extendMinutes, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(publicIdentifier)) return new StopFollowUpActionResult(false, false, string.Empty, "The follow-up request was not found.", null, null, null);
+        if (string.IsNullOrWhiteSpace(publicIdentifier)) return new StopFollowUpActionResult { Succeeded = false, Status = string.Empty, Message = "The follow-up request was not found." };
         if (extendMinutes is < StopFollowUpTiming.MinimumExtensionMinutes or > StopFollowUpTiming.MaximumExtensionMinutes)
         {
-            return new StopFollowUpActionResult(false, false, StopFollowUpRequestStatuses.Pending, $"extendMinutes must be between {StopFollowUpTiming.MinimumExtensionMinutes} and {StopFollowUpTiming.MaximumExtensionMinutes}.", null, null, null);
+            return new StopFollowUpActionResult
+            {
+                Succeeded = false,
+                Status = StopFollowUpRequestStatuses.Pending,
+                Message = $"extendMinutes must be between {StopFollowUpTiming.MinimumExtensionMinutes} and {StopFollowUpTiming.MaximumExtensionMinutes}."
+            };
         }
 
         await using var connection = await connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -344,7 +306,7 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
         if (snapshot is null)
         {
             await transaction.CommitAsync(cancellationToken);
-            return new StopFollowUpActionResult(false, false, string.Empty, "The follow-up request was not found.", null, null, null);
+            return new StopFollowUpActionResult { Succeeded = false, Status = string.Empty, Message = "The follow-up request was not found." };
         }
 
         var status = snapshot.Value.Status;
@@ -355,7 +317,15 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
         if (!status.Equals(StopFollowUpRequestStatuses.Pending, StringComparison.Ordinal))
         {
             await transaction.CommitAsync(cancellationToken);
-            return new StopFollowUpActionResult(false, false, status, CreateStopFollowUpStatusFailureMessage(status), deadlineAtUtc, maximumDeadlineAtUtc, snapshot.Value.ConsumedAtUtc);
+            return new StopFollowUpActionResult
+            {
+                Succeeded = false,
+                Status = status,
+                Message = CreateStopFollowUpStatusFailureMessage(status),
+                DeadlineAtUtc = deadlineAtUtc,
+                MaximumDeadlineAtUtc = maximumDeadlineAtUtc,
+                ConsumedAtUtc = snapshot.Value.ConsumedAtUtc
+            };
         }
 
         var requestedDeadlineAtUtc = deadlineAtUtc.AddMinutes(extendMinutes);
@@ -366,7 +336,16 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
 
         await transaction.CommitAsync(cancellationToken);
         var message = extended ? "Follow-up wait extended." : "The follow-up wait is already at the provider hook timeout limit.";
-        return new StopFollowUpActionResult(true, extended, status, message, nextDeadlineAtUtc, maximumDeadlineAtUtc, snapshot.Value.ConsumedAtUtc);
+        return new StopFollowUpActionResult
+        {
+            Succeeded = true,
+            Extended = extended,
+            Status = status,
+            Message = message,
+            DeadlineAtUtc = nextDeadlineAtUtc,
+            MaximumDeadlineAtUtc = maximumDeadlineAtUtc,
+            ConsumedAtUtc = snapshot.Value.ConsumedAtUtc
+        };
     }
 
     public async Task<StopFollowUpCancellationResult> CancelStopFollowUpAsync(string publicIdentifier, CancellationToken cancellationToken)
@@ -436,14 +415,22 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
         if (snapshot is null)
         {
             await transaction.CommitAsync(cancellationToken);
-            return new StopFollowUpActionResult(false, false, string.Empty, "The follow-up request was not found.", null, null, null);
+            return new StopFollowUpActionResult { Succeeded = false, Status = string.Empty, Message = "The follow-up request was not found." };
         }
 
         var maximumDeadlineAtUtc = snapshot.Value.MaximumDeadlineAtUtc ?? snapshot.Value.DeadlineAtUtc.AddSeconds(StopFollowUpTiming.MaximumReplyExtensionSeconds);
         if (snapshot.Value.MaximumDeadlineAtUtc is null) await UpdateMaximumDeadlineAsync(connection, transaction, publicIdentifier, maximumDeadlineAtUtc, cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
-        return new StopFollowUpActionResult(true, false, snapshot.Value.Status, fallbackMessage, snapshot.Value.DeadlineAtUtc, maximumDeadlineAtUtc, snapshot.Value.ConsumedAtUtc);
+        return new StopFollowUpActionResult
+        {
+            Succeeded = true,
+            Status = snapshot.Value.Status,
+            Message = fallbackMessage,
+            DeadlineAtUtc = snapshot.Value.DeadlineAtUtc,
+            MaximumDeadlineAtUtc = maximumDeadlineAtUtc,
+            ConsumedAtUtc = snapshot.Value.ConsumedAtUtc
+        };
     }
 
     public async Task<StopFollowUpPollResponse?> GetStopFollowUpPollResponseAsync(string publicIdentifier, string pollToken, CancellationToken cancellationToken)
@@ -557,7 +544,26 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
         {
             var replyDeadlineAtUtc = GetNullableTimestamp(reader, 7);
             var maximumDeadlineAtUtc = GetNullableTimestamp(reader, 8) ?? replyDeadlineAtUtc?.AddSeconds(StopFollowUpTiming.MaximumReplyExtensionSeconds);
-            events.Add(new WebhookEventListItem(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), GetNullableInt32(reader, 3), GetNullableString(reader, 4), GetNullableString(reader, 5), GetNullableString(reader, 6), WebhookTextPreview.Create(GetNullableString(reader, 9)), WebhookTextPreview.Create(GetNullableString(reader, 10)), replyDeadlineAtUtc, maximumDeadlineAtUtc, GetNullableString(reader, 11), GetNullableString(reader, 12), WebhookTextPreview.Create(GetNullableString(reader, 13)), GetTimestamp(reader, 14), reader.GetString(15)));
+            var webhookEventListItem = new WebhookEventListItem
+            {
+                WebhookEventIdentifier = reader.GetInt64(0),
+                EventType = reader.GetString(1),
+                Reason = reader.GetString(2),
+                SoftLockedSessionCount = GetNullableInt32(reader, 3),
+                Provider = GetNullableString(reader, 4),
+                ProviderName = GetNullableString(reader, 5),
+                SessionIdentifier = GetNullableString(reader, 6),
+                InputPromptPreview = WebhookTextPreview.Create(GetNullableString(reader, 9)),
+                LastAssistantMessagePreview = WebhookTextPreview.Create(GetNullableString(reader, 10)),
+                ReplyDeadlineUtc = replyDeadlineAtUtc,
+                StopFollowUpMaximumDeadlineUtc = maximumDeadlineAtUtc,
+                StopFollowUpPublicIdentifier = GetNullableString(reader, 11),
+                StopFollowUpStatus = GetNullableString(reader, 12),
+                StopFollowUpReplyPreview = WebhookTextPreview.Create(GetNullableString(reader, 13)),
+                ReceivedAtUtc = GetTimestamp(reader, 14),
+                Status = reader.GetString(15)
+            };
+            events.Add(webhookEventListItem);
         }
 
         var hasMore = events.Count > normalizedPageSize;
@@ -611,7 +617,30 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
 
         var deadlineAtUtc = GetNullableTimestamp(reader, 9);
         var maximumDeadlineAtUtc = GetNullableTimestamp(reader, 10) ?? deadlineAtUtc?.AddSeconds(StopFollowUpTiming.MaximumReplyExtensionSeconds);
-        return new WebhookEventDetails(reader.GetInt64(0), GetNullableString(reader, 1), GetNullableTimestamp(reader, 2), GetNullableTimestamp(reader, 3), GetNullableTimestamp(reader, 4), GetNullableString(reader, 5), GetNullableInt32(reader, 6), GetNullableString(reader, 7), GetNullableString(reader, 8), deadlineAtUtc, maximumDeadlineAtUtc, GetNullableTimestamp(reader, 11), GetNullableTimestamp(reader, 12), GetNullableTimestamp(reader, 13), GetInt32(reader, 14), GetInt32(reader, 15), GetInt32(reader, 16), GetInt32(reader, 17), GetInt32(reader, 18), GetNullableString(reader, 19), GetNullableString(reader, 20));
+        return new WebhookEventDetails
+        {
+            WebhookEventIdentifier = reader.GetInt64(0),
+            UserInterfaceCulture = GetNullableString(reader, 1),
+            StartedAtUtc = GetNullableTimestamp(reader, 2),
+            LastActivityAtUtc = GetNullableTimestamp(reader, 3),
+            EndedAtUtc = GetNullableTimestamp(reader, 4),
+            EndReason = GetNullableString(reader, 5),
+            ActiveSessionCount = GetNullableInt32(reader, 6),
+            WorkingDirectory = GetNullableString(reader, 7),
+            TranscriptPath = GetNullableString(reader, 8),
+            StopFollowUpDeadlineAtUtc = deadlineAtUtc,
+            StopFollowUpMaximumDeadlineAtUtc = maximumDeadlineAtUtc,
+            StopFollowUpRepliedAtUtc = GetNullableTimestamp(reader, 11),
+            StopFollowUpConsumedAtUtc = GetNullableTimestamp(reader, 12),
+            ProcessedAtUtc = GetNullableTimestamp(reader, 13),
+            AttemptCount = GetInt32(reader, 14),
+            DeliveryCount = GetInt32(reader, 15),
+            SuccessCount = GetInt32(reader, 16),
+            PermanentFailureCount = GetInt32(reader, 17),
+            TransientFailureCount = GetInt32(reader, 18),
+            LastError = GetNullableString(reader, 19),
+            LastAssistantMessage = GetNullableString(reader, 20)
+        };
     }
 
     private static async Task<StopFollowUpActionSnapshot?> GetStopFollowUpActionSnapshotAsync(SqliteConnection connection, SqliteTransaction transaction, string publicIdentifier, CancellationToken cancellationToken)
@@ -722,7 +751,7 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
 
     private static object ToDatabaseValue(string? value) => string.IsNullOrWhiteSpace(value) ? DBNull.Value : value;
 
-    private static async Task<long> InsertWebhookEventAsync(SqliteConnection connection, SqliteTransaction transaction, string eventType, string reason, string? userInterfaceCulture, int? softLockedSessionCount, string? provider, string? providerName, string? sessionIdentifier, DateTimeOffset? startedAtUtc, DateTimeOffset? lastActivityAtUtc, DateTimeOffset? endedAtUtc, string? endReason, int? activeSessionCount, string? inputPromptPreview, string? lastAssistantMessage, int? replyWaitSeconds, DateTimeOffset? replyDeadlineUtc, string? workingDirectory, string? transcriptPath, DateTimeOffset receivedAtUtc, CancellationToken cancellationToken)
+    private static async Task<long> InsertWebhookEventAsync(SqliteConnection connection, SqliteTransaction? transaction, WebhookEventDraft webhookEventDraft, DateTimeOffset receivedAtUtc, CancellationToken cancellationToken)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -774,24 +803,24 @@ internal sealed class WebhookEventStore(SqliteConnectionFactory connectionFactor
             )
             RETURNING Id;
             """;
-        command.Parameters.AddWithValue("$eventType", eventType);
-        command.Parameters.AddWithValue("$reason", reason);
-        command.Parameters.AddWithValue("$userInterfaceCulture", ToDatabaseValue(userInterfaceCulture));
-        command.Parameters.AddWithValue("$softLockedSessionCount", ToDatabaseValue(softLockedSessionCount));
-        command.Parameters.AddWithValue("$provider", ToDatabaseValue(provider));
-        command.Parameters.AddWithValue("$providerName", ToDatabaseValue(providerName));
-        command.Parameters.AddWithValue("$sessionIdentifier", ToDatabaseValue(sessionIdentifier));
-        command.Parameters.AddWithValue("$startedAtUtc", ToDatabaseValue(startedAtUtc));
-        command.Parameters.AddWithValue("$lastActivityAtUtc", ToDatabaseValue(lastActivityAtUtc));
-        command.Parameters.AddWithValue("$endedAtUtc", ToDatabaseValue(endedAtUtc));
-        command.Parameters.AddWithValue("$endReason", ToDatabaseValue(endReason));
-        command.Parameters.AddWithValue("$activeSessionCount", ToDatabaseValue(activeSessionCount));
-        command.Parameters.AddWithValue("$inputPromptPreview", ToDatabaseValue(inputPromptPreview));
-        command.Parameters.AddWithValue("$lastResponse", ToDatabaseValue(lastAssistantMessage));
-        command.Parameters.AddWithValue("$replyWaitSeconds", ToDatabaseValue(replyWaitSeconds));
-        command.Parameters.AddWithValue("$replyDeadlineUtc", ToDatabaseValue(replyDeadlineUtc));
-        command.Parameters.AddWithValue("$workingDirectory", ToDatabaseValue(workingDirectory));
-        command.Parameters.AddWithValue("$transcriptPath", ToDatabaseValue(transcriptPath));
+        command.Parameters.AddWithValue("$eventType", webhookEventDraft.EventType);
+        command.Parameters.AddWithValue("$reason", webhookEventDraft.Reason);
+        command.Parameters.AddWithValue("$userInterfaceCulture", ToDatabaseValue(webhookEventDraft.UserInterfaceCulture));
+        command.Parameters.AddWithValue("$softLockedSessionCount", ToDatabaseValue(webhookEventDraft.SoftLockedSessionCount));
+        command.Parameters.AddWithValue("$provider", ToDatabaseValue(webhookEventDraft.Provider));
+        command.Parameters.AddWithValue("$providerName", ToDatabaseValue(webhookEventDraft.ProviderName));
+        command.Parameters.AddWithValue("$sessionIdentifier", ToDatabaseValue(webhookEventDraft.SessionIdentifier));
+        command.Parameters.AddWithValue("$startedAtUtc", ToDatabaseValue(webhookEventDraft.StartedAtUtc));
+        command.Parameters.AddWithValue("$lastActivityAtUtc", ToDatabaseValue(webhookEventDraft.LastActivityAtUtc));
+        command.Parameters.AddWithValue("$endedAtUtc", ToDatabaseValue(webhookEventDraft.EndedAtUtc));
+        command.Parameters.AddWithValue("$endReason", ToDatabaseValue(webhookEventDraft.EndReason));
+        command.Parameters.AddWithValue("$activeSessionCount", ToDatabaseValue(webhookEventDraft.ActiveSessionCount));
+        command.Parameters.AddWithValue("$inputPromptPreview", ToDatabaseValue(webhookEventDraft.InputPromptPreview));
+        command.Parameters.AddWithValue("$lastResponse", ToDatabaseValue(webhookEventDraft.LastAssistantMessage));
+        command.Parameters.AddWithValue("$replyWaitSeconds", ToDatabaseValue(webhookEventDraft.ReplyWaitSeconds));
+        command.Parameters.AddWithValue("$replyDeadlineUtc", ToDatabaseValue(webhookEventDraft.ReplyDeadlineUtc));
+        command.Parameters.AddWithValue("$workingDirectory", ToDatabaseValue(webhookEventDraft.WorkingDirectory));
+        command.Parameters.AddWithValue("$transcriptPath", ToDatabaseValue(webhookEventDraft.TranscriptPath));
         command.Parameters.AddWithValue("$receivedAtUtc", receivedAtUtc.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$status", WebhookEventStatuses.Pending);
         var result = await command.ExecuteScalarAsync(cancellationToken);

@@ -1,0 +1,41 @@
+namespace LidGuard.Notifications.Data;
+
+/// <summary>Validated webhook event values that have not been stored yet.</summary>
+internal sealed record WebhookEventDraft
+{
+    public required string EventType { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required string? UserInterfaceCulture { get; init; }
+
+    public required int? SoftLockedSessionCount { get; init; }
+
+    public required string? Provider { get; init; }
+
+    public required string? ProviderName { get; init; }
+
+    public required string? SessionIdentifier { get; init; }
+
+    public required DateTimeOffset? StartedAtUtc { get; init; }
+
+    public required DateTimeOffset? LastActivityAtUtc { get; init; }
+
+    public required DateTimeOffset? EndedAtUtc { get; init; }
+
+    public required string? EndReason { get; init; }
+
+    public required int? ActiveSessionCount { get; init; }
+
+    public required string? InputPromptPreview { get; init; }
+
+    public required string? LastAssistantMessage { get; init; }
+
+    public required int? ReplyWaitSeconds { get; init; }
+
+    public required DateTimeOffset? ReplyDeadlineUtc { get; init; }
+
+    public required string? WorkingDirectory { get; init; }
+
+    public required string? TranscriptPath { get; init; }
+}

@@ -186,68 +186,59 @@ public static class ClaudeHookSettingsJsonDocument
 
         foreach (var hookDefinition in s_requiredHookDefinitions)
         {
-            if (!TryUpsertManagedHook(hooksObject, hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher, out message))
-            {
-                return false;
-            }
+            var managedHookDefinition = new ManagedHookDefinition(hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher);
+            if (!TryUpsertManagedHook(hooksObject, managedHookDefinition, out message)) return false;
         }
 
         updatedContent = settingsObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine;
         return true;
     }
 
-    public static bool TryRemoveManagedHooks(string content, out string updatedContent, out bool changed, out string message)
+    public static ManagedHookContentUpdate RemoveManagedHooks(string content)
     {
-        updatedContent = content;
-        changed = false;
-        if (!TryParseSettingsRoot(content, out var settingsObject, out message)) return false;
-        if (!settingsObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return true;
-        if (hooksNode is not JsonObject hooksObject)
-        {
-            message = "Claude hooks setting must be a JSON object.";
-            return false;
-        }
+        if (!TryParseSettingsRoot(content, out var settingsObject, out var message)) return ManagedHookContentUpdate.Failure(message);
+        if (!settingsObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return ManagedHookContentUpdate.Success(content, false);
+        if (hooksNode is not JsonObject hooksObject) return ManagedHookContentUpdate.Failure("Claude hooks setting must be a JSON object.");
 
+        var changed = false;
         foreach (var hookDefinition in s_requiredHookDefinitions) changed |= RemoveManagedHook(hooksObject, hookDefinition.HookEventName);
 
-        if (!changed) return true;
+        if (!changed) return ManagedHookContentUpdate.Success(content, false);
         if (hooksObject.Count == 0) settingsObject.Remove(HooksPropertyName);
 
-        updatedContent = settingsObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine;
-        return true;
+        return ManagedHookContentUpdate.Success(settingsObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine, true);
     }
 
-    public static bool TryRefreshManagedHookStatusMessages(string content, out string updatedContent, out bool changed, out string message) => TryRefreshManagedHooks(content, string.Empty, string.Empty, refreshCommand: false, out updatedContent, out changed, out message);
+    public static ManagedHookContentUpdate RefreshManagedHookStatusMessages(string content) => RefreshManagedHooks(content, string.Empty, string.Empty, refreshCommand: false);
 
-    public static bool TryRefreshManagedHooks(string content, string hookCommand, string hookShellName, bool refreshCommand, out string updatedContent, out bool changed, out string message)
+    public static ManagedHookContentUpdate RefreshManagedHooks(string content, string hookCommand, string hookShellName, bool refreshCommand)
     {
-        updatedContent = content;
-        changed = false;
-        if (!TryParseSettingsRoot(content, out var settingsObject, out message)) return false;
-        if (!settingsObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return true;
-        if (hooksNode is not JsonObject hooksObject)
-        {
-            message = "Claude hooks setting must be a JSON object.";
-            return false;
-        }
+        if (!TryParseSettingsRoot(content, out var settingsObject, out var message)) return ManagedHookContentUpdate.Failure(message);
+        if (!settingsObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return ManagedHookContentUpdate.Success(content, false);
+        if (hooksNode is not JsonObject hooksObject) return ManagedHookContentUpdate.Failure("Claude hooks setting must be a JSON object.");
 
+        var changed = false;
         foreach (var hookDefinition in s_requiredHookDefinitions)
         {
-            if (!TryRefreshManagedHook(hooksObject, hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher, refreshCommand, out var hookChanged, out message)) return false;
+            var managedHookDefinition = new ManagedHookDefinition(hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher);
+            if (!TryRefreshManagedHook(hooksObject, managedHookDefinition, refreshCommand, out var hookChanged, out message)) return ManagedHookContentUpdate.Failure(message);
 
             changed |= hookChanged;
         }
 
-        if (!changed) return true;
+        if (!changed) return ManagedHookContentUpdate.Success(content, false);
 
-        updatedContent = settingsObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine;
-        return true;
+        return ManagedHookContentUpdate.Success(settingsObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine, true);
     }
 
     private static JsonObject CreateHooksObject(string hookCommand, string hookShellName)
     {
         var hooksObject = new JsonObject();
-        foreach (var hookDefinition in s_requiredHookDefinitions) hooksObject[hookDefinition.HookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookMatcher(hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher));
+        foreach (var hookDefinition in s_requiredHookDefinitions)
+        {
+            var managedHookDefinition = new ManagedHookDefinition(hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher);
+            hooksObject[hookDefinition.HookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookMatcher(managedHookDefinition));
+        }
 
         return hooksObject;
     }
@@ -278,15 +269,27 @@ public static class ClaudeHookSettingsJsonDocument
     }
 
     private static bool TryInspectHookEvent(JsonObject hooksObject, string hookEventName, string expectedHookCommand, string expectedMatcher, string expectedHookShellName, out JsonHookEventInspection inspection, out string message)
-        => JsonHookConfigurationDocument.TryInspectNestedCommandHookEvent(hooksObject, hookEventName, expectedHookCommand, expectedMatcher, "Claude", IsLidGuardClaudeHookCommand, HasExpectedHookCommand, hookDefinitionObject => HasExpectedHookShell(hookDefinitionObject, expectedHookShellName), out inspection, out message);
-
-    private static bool TryUpsertManagedHook(JsonObject hooksObject, string hookEventName, string hookCommand, string hookShellName, string statusMessage, string matcher, out string message)
     {
+        var criteria = new JsonHookInspectionCriteria
+        {
+            ProviderDisplayName = "Claude",
+            HookEventName = hookEventName,
+            ExpectedMatcher = expectedMatcher,
+            IsManagedHookDefinition = hookDefinitionObject => IsLidGuardClaudeHookCommand(JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "command")),
+            HasExpectedCommand = hookDefinitionObject => HasExpectedHookCommand(hookDefinitionObject, expectedHookCommand),
+            HasExpectedShell = hookDefinitionObject => HasExpectedHookShell(hookDefinitionObject, expectedHookShellName)
+        };
+        return JsonHookConfigurationDocument.TryInspectNestedCommandHookEvent(hooksObject, criteria, out inspection, out message);
+    }
+
+    private static bool TryUpsertManagedHook(JsonObject hooksObject, ManagedHookDefinition managedHookDefinition, out string message)
+    {
+        var hookEventName = managedHookDefinition.HookEventName;
         message = string.Empty;
 
         if (!hooksObject.TryGetPropertyValue(hookEventName, out var hookEventNode) || hookEventNode is null)
         {
-            hooksObject[hookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookMatcher(hookCommand, hookShellName, statusMessage, matcher));
+            hooksObject[hookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookMatcher(managedHookDefinition));
             return true;
         }
 
@@ -321,54 +324,51 @@ public static class ClaudeHookSettingsJsonDocument
                 var command = JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "command");
                 if (!IsLidGuardClaudeHookCommand(command)) continue;
 
-                ReplaceManagedHookDefinition(hookMatcherObject, hookDefinitionObject, hookCommand, hookShellName, statusMessage, matcher);
+                ReplaceManagedHookDefinition(hookMatcherObject, hookDefinitionObject, managedHookDefinition);
                 return true;
             }
         }
 
-        JsonHookConfigurationDocument.AddJsonNode(hookMatchers, CreateManagedHookMatcher(hookCommand, hookShellName, statusMessage, matcher));
+        JsonHookConfigurationDocument.AddJsonNode(hookMatchers, CreateManagedHookMatcher(managedHookDefinition));
         return true;
     }
 
     private static bool RemoveManagedHook(JsonObject hooksObject, string hookEventName) => JsonHookConfigurationDocument.RemoveNestedManagedCommandHooks(hooksObject, hookEventName, IsLidGuardClaudeHookCommand);
 
-    private static bool TryRefreshManagedHookStatusMessage(JsonObject hooksObject, string hookEventName, string statusMessage, out bool changed, out string message)
-        => JsonHookConfigurationDocument.TryRefreshNestedManagedHookStatusMessage(hooksObject, hookEventName, statusMessage, "Claude", IsLidGuardClaudeHookCommand, out changed, out message);
-
-    private static JsonObject CreateManagedHookMatcher(string hookCommand, string hookShellName, string statusMessage, string matcher)
+    private static JsonObject CreateManagedHookMatcher(ManagedHookDefinition managedHookDefinition)
     {
         var hookMatcherObject = new JsonObject
         {
-            ["hooks"] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookDefinition(hookCommand, hookShellName, statusMessage))
+            ["hooks"] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookDefinitionObject(managedHookDefinition))
         };
 
-        if (!string.IsNullOrWhiteSpace(matcher)) hookMatcherObject["matcher"] = matcher;
+        if (!string.IsNullOrWhiteSpace(managedHookDefinition.Matcher)) hookMatcherObject["matcher"] = managedHookDefinition.Matcher;
         return hookMatcherObject;
     }
 
-    private static JsonObject CreateManagedHookDefinition(string hookCommand, string hookShellName, string statusMessage)
+    private static JsonObject CreateManagedHookDefinitionObject(ManagedHookDefinition managedHookDefinition)
     {
         return new JsonObject
         {
             ["type"] = "command",
-            ["command"] = hookCommand,
-            ["shell"] = hookShellName,
+            ["command"] = managedHookDefinition.Command,
+            ["shell"] = managedHookDefinition.ShellName,
             ["timeout"] = GetExpectedTimeoutSeconds(),
-            ["statusMessage"] = statusMessage
+            ["statusMessage"] = managedHookDefinition.StatusMessage
         };
     }
 
-    private static void ReplaceManagedHookDefinition(JsonObject hookMatcherObject, JsonObject hookDefinitionObject, string hookCommand, string hookShellName, string statusMessage, string matcher)
+    private static void ReplaceManagedHookDefinition(JsonObject hookMatcherObject, JsonObject hookDefinitionObject, ManagedHookDefinition managedHookDefinition)
     {
-        if (string.IsNullOrWhiteSpace(matcher)) hookMatcherObject.Remove("matcher");
-        else hookMatcherObject["matcher"] = matcher;
+        if (string.IsNullOrWhiteSpace(managedHookDefinition.Matcher)) hookMatcherObject.Remove("matcher");
+        else hookMatcherObject["matcher"] = managedHookDefinition.Matcher;
 
         hookDefinitionObject.Clear();
         hookDefinitionObject["type"] = "command";
-        hookDefinitionObject["command"] = hookCommand;
-        hookDefinitionObject["shell"] = hookShellName;
+        hookDefinitionObject["command"] = managedHookDefinition.Command;
+        hookDefinitionObject["shell"] = managedHookDefinition.ShellName;
         hookDefinitionObject["timeout"] = GetExpectedTimeoutSeconds();
-        hookDefinitionObject["statusMessage"] = statusMessage;
+        hookDefinitionObject["statusMessage"] = managedHookDefinition.StatusMessage;
     }
 
     private static bool HasExpectedHookCommand(JsonObject hookDefinitionObject, string expectedHookCommand) => JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "command").Equals(expectedHookCommand, StringComparison.Ordinal);
@@ -428,8 +428,10 @@ public static class ClaudeHookSettingsJsonDocument
         return false;
     }
 
-    private static bool TryRefreshManagedHook(JsonObject hooksObject, string hookEventName, string hookCommand, string hookShellName, string statusMessage, string matcher, bool refreshCommand, out bool changed, out string message)
+    private static bool TryRefreshManagedHook(JsonObject hooksObject, ManagedHookDefinition managedHookDefinition, bool refreshCommand, out bool changed, out string message)
     {
+        var hookEventName = managedHookDefinition.HookEventName;
+        var statusMessage = managedHookDefinition.StatusMessage;
         changed = false;
         message = string.Empty;
         if (!hooksObject.TryGetPropertyValue(hookEventName, out var hookEventNode) || hookEventNode is null) return true;
@@ -466,9 +468,9 @@ public static class ClaudeHookSettingsJsonDocument
 
                 if (refreshCommand)
                 {
-                    if (!MatcherEquals(JsonHookConfigurationDocument.GetStringProperty(hookMatcherObject, "matcher"), matcher) || !HasExpectedHookCommand(hookDefinitionObject, hookCommand) || !HasExpectedHookShell(hookDefinitionObject, hookShellName) || !HasExpectedTimeoutValue(hookDefinitionObject, GetExpectedTimeoutSeconds()) || !JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "statusMessage").Equals(statusMessage, StringComparison.Ordinal))
+                    if (!MatcherEquals(JsonHookConfigurationDocument.GetStringProperty(hookMatcherObject, "matcher"), managedHookDefinition.Matcher) || !HasExpectedHookCommand(hookDefinitionObject, managedHookDefinition.Command) || !HasExpectedHookShell(hookDefinitionObject, managedHookDefinition.ShellName) || !HasExpectedTimeoutValue(hookDefinitionObject, GetExpectedTimeoutSeconds()) || !JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "statusMessage").Equals(statusMessage, StringComparison.Ordinal))
                     {
-                        ReplaceManagedHookDefinition(hookMatcherObject, hookDefinitionObject, hookCommand, hookShellName, statusMessage, matcher);
+                        ReplaceManagedHookDefinition(hookMatcherObject, hookDefinitionObject, managedHookDefinition);
                         changed = true;
                     }
 

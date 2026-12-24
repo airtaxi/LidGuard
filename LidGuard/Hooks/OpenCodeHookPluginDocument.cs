@@ -52,23 +52,13 @@ public static class OpenCodeHookPluginDocument
 
     public static string InstallManagedPlugin(string hookCommand) => CreateManagedPlugin(hookCommand);
 
-    public static bool TryRemoveManagedPlugin(string content, out string updatedContent, out bool changed, out string message)
+    public static ManagedHookContentUpdate RemoveManagedPlugin(string content)
     {
-        updatedContent = content;
-        changed = false;
-        message = string.Empty;
-        if (string.IsNullOrWhiteSpace(content)) return true;
-        if (!HasManagedPluginBlock(content) && HasAnyLidGuardOpenCodeHookCommand(content))
-        {
-            message = "OpenCode hook is already installed outside the LidGuard managed block.";
-            return false;
-        }
+        if (string.IsNullOrWhiteSpace(content)) return ManagedHookContentUpdate.Success(content, false);
+        if (HasManagedPluginBlock(content)) return ManagedHookContentUpdate.Success(string.Empty, true);
+        if (HasAnyLidGuardOpenCodeHookCommand(content)) return ManagedHookContentUpdate.Failure("OpenCode hook is already installed outside the LidGuard managed block.");
 
-        if (!HasManagedPluginBlock(content)) return true;
-
-        updatedContent = string.Empty;
-        changed = true;
-        return true;
+        return ManagedHookContentUpdate.Success(content, false);
     }
 
     public static bool HasManagedPluginBlock(string content) => !string.IsNullOrWhiteSpace(content) && content.Contains(ManagedBlockStartMarker, StringComparison.Ordinal) && content.Contains(ManagedBlockEndMarker, StringComparison.Ordinal);

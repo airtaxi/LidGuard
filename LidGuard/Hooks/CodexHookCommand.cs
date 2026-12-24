@@ -61,7 +61,7 @@ internal static class CodexHookCommand
             var hookEventName = hookInput.HookEventName.Trim();
             if (hookEventName.Equals(CodexHookEventNames.UserPromptSubmit, StringComparison.Ordinal)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Start, hookEventName, hookInput, timing: timing);
             if (hookEventName.Equals(CodexHookEventNames.PermissionRequest, StringComparison.Ordinal)) return await WriteClosedLidPermissionRequestDecisionAsync(hookInput);
-            if (CodexHookEventNames.IsStopTrigger(hookEventName)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, isProviderSessionEnd: true, timing: timing);
+            if (CodexHookEventNames.IsStopTrigger(hookEventName)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, timing, new HookRuntimeRequestOptions { IsProviderSessionEnd = true });
 
             return 0;
         }
@@ -69,7 +69,7 @@ internal static class CodexHookCommand
         protected override void AppendMessage(string message) => CodexHookEventLog.AppendMessage(message);
 
         protected override void AppendRuntimeResult(string hookEventName, CodexHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
-            CodexHookEventLog.AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
+            CodexHookEventLog.AppendRuntimeResult(hookInput, commandName, response, details);
 
         protected override string CreateSessionEndReason(string hookEventName, CodexHookInput hookInput, string sessionEndReason)
         {

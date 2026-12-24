@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using LidGuard.Ipc;
 using LidGuard.Localization;
+using LidGuard.Platform;
 using LidGuard.Power;
 using LidGuard.Results;
 using LidGuard.Services;
@@ -51,15 +52,15 @@ internal sealed class LidGuardRuntimeCoordinator
 
     public LiveStatusEventHub LiveStatusEvents { get; } = new();
 
-    public LidGuardRuntimeCoordinator(LidGuardSettings initialSettings, IPowerRequestService powerRequestService, IProcessExitWatcher processExitWatcher, LidActionPolicyController lidActionPolicyController, ISystemSuspendService systemSuspendService, IPostStopSuspendSoundPlayer postStopSuspendSoundPlayer, ISystemAudioVolumeController systemAudioVolumeController, ILidStateSource lidStateSource, IVisibleDisplayMonitorCountProvider visibleDisplayMonitorCountProvider, Action requestRuntimeStop = null)
+    public LidGuardRuntimeCoordinator(LidGuardSettings initialSettings, LidGuardRuntimeServiceSet serviceSet, Action requestRuntimeStop = null)
     {
-        _processExitWatcher = processExitWatcher;
-        _lidActionPolicyController = lidActionPolicyController;
-        _soundPlaybackCoordinator = new ConfiguredSoundPlaybackCoordinator(postStopSuspendSoundPlayer, systemAudioVolumeController);
-        _systemSuspendService = systemSuspendService;
-        _lidStateSource = lidStateSource;
-        _visibleDisplayMonitorCountProvider = visibleDisplayMonitorCountProvider;
-        _protectionCoordinator = new LidGuardProtectionCoordinator(powerRequestService, lidActionPolicyController);
+        _processExitWatcher = serviceSet.ProcessExitWatcher;
+        _lidActionPolicyController = serviceSet.LidActionPolicyController;
+        _soundPlaybackCoordinator = new ConfiguredSoundPlaybackCoordinator(serviceSet.PostStopSuspendSoundPlayer, serviceSet.SystemAudioVolumeController);
+        _systemSuspendService = serviceSet.SystemSuspendService;
+        _lidStateSource = serviceSet.LidStateSource;
+        _visibleDisplayMonitorCountProvider = serviceSet.VisibleDisplayMonitorCountProvider;
+        _protectionCoordinator = new LidGuardProtectionCoordinator(serviceSet.PowerRequestService, serviceSet.LidActionPolicyController);
         _codexTranscriptMonitor = new AgentTranscriptMonitor(CreateCodexTranscriptMonitoringProfile(), HandleTranscriptActivityDetectedAsync, HandleTranscriptStopDetectedAsync, HandleTranscriptSoftLockDetectedAsync);
         _claudeTranscriptMonitor = new AgentTranscriptMonitor(CreateClaudeTranscriptMonitoringProfile(), HandleTranscriptActivityDetectedAsync, HandleTranscriptStopDetectedAsync, HandleTranscriptSoftLockDetectedAsync);
         _gitHubCopilotTranscriptMonitor = new AgentTranscriptMonitor(CreateGitHubCopilotTranscriptMonitoringProfile(), HandleTranscriptActivityDetectedAsync, HandleTranscriptStopDetectedAsync, HandleTranscriptSoftLockDetectedAsync);
@@ -230,7 +231,8 @@ internal sealed class LidGuardRuntimeCoordinator
                 LastAssistantMessage = request.LastAssistantMessage
             };
             var sessionKey = new LidGuardSessionKey(stopRequest.Provider, stopRequest.SessionIdentifier, stopRequest.ProviderName);
-            response = StopInsideGate(stopRequest, $"Stopped {sessionKey}.", request, out stopFollowUpAwaitContext, successMessageCode: LidGuardPipeResponseMessageCodes.SessionStopped, successMessageArguments: [sessionKey.ToString()]);
+            var successMessage = new LidGuardPipeResponseMessage($"Stopped {sessionKey}.", LidGuardPipeResponseMessageCodes.SessionStopped, [sessionKey.ToString()]);
+            response = StopInsideGate(stopRequest, successMessage, request, out stopFollowUpAwaitContext);
         }
         finally { _gate.Release(); }
 
@@ -290,8 +292,8 @@ internal sealed class LidGuardRuntimeCoordinator
             return successResponse;
         }
 
-        var pendingSuspendContext = CreatePendingSuspendContext(request, snapshot);
-        var successResponseWithSuspendPlan = HandleSuspendAfterProtectionRetainedOrReleased(pendingSuspendContext, snapshot, eventName, successMessage, string.Empty, null, _sessionRegistry.ActiveSessionCount, out _, out _);
+        var suspendOperation = new SuspendOperation(CreatePendingSuspendContext(request, snapshot), snapshot, eventName);
+        var successResponseWithSuspendPlan = HandleSuspendAfterProtectionRetainedOrReleased(suspendOperation, new LidGuardPipeResponseMessage(successMessage), _sessionRegistry.ActiveSessionCount, out _, out _);
         if (!successResponseWithSuspendPlan.Succeeded)
         {
             LidGuardRuntimeLogWriter.AppendSessionLog("session-softlock-failed", request, successResponseWithSuspendPlan, snapshot);
@@ -325,7 +327,8 @@ internal sealed class LidGuardRuntimeCoordinator
                 ProviderName = request.ProviderName
             };
             var sessionKey = new LidGuardSessionKey(stopRequest.Provider, stopRequest.SessionIdentifier, stopRequest.ProviderName);
-            return StopInsideGate(stopRequest, $"Removed {sessionKey}.", null, out _, "session-removed", LidGuardPipeCommands.RemoveSession, LidGuardPipeResponseMessageCodes.SessionRemoved, [sessionKey.ToString()]);
+            var successMessage = new LidGuardPipeResponseMessage($"Removed {sessionKey}.", LidGuardPipeResponseMessageCodes.SessionRemoved, [sessionKey.ToString()]);
+            return StopInsideGate(stopRequest, successMessage, null, out _, "session-removed", LidGuardPipeCommands.RemoveSession);
         }
         finally { _gate.Release(); }
     }
@@ -340,7 +343,8 @@ internal sealed class LidGuardRuntimeCoordinator
             return alreadyStoppedResponse;
         }
 
-        return RemoveSnapshotsInsideGate(request, activeSnapshots, $"Removed all {activeSnapshots.Length} active session(s).", LidGuardPipeResponseMessageCodes.SessionRemovedAll, [activeSnapshots.Length.ToString()]);
+        var multipleRemovalSuccessMessage = new LidGuardPipeResponseMessage($"Removed all {activeSnapshots.Length} active session(s).", LidGuardPipeResponseMessageCodes.SessionRemovedAll, [activeSnapshots.Length.ToString()]);
+        return RemoveSnapshotsInsideGate(activeSnapshots, multipleRemovalSuccessMessage);
     }
 
     private async Task<LidGuardPipeResponse> CleanupOrphansAsync(CancellationToken cancellationToken)
@@ -519,27 +523,27 @@ internal sealed class LidGuardRuntimeCoordinator
         return restoreResult;
     }
 
-    private void LogSuspendProtectionRetainedInsideGate(string eventName, PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot)
+    private void LogSuspendProtectionRetainedInsideGate(SuspendOperation suspendOperation)
     {
         if (!_protectionCoordinator.IsApplied) return;
 
         var response = CreateSuccessResponse("Retained LidGuard protection until the pending suspend request is ready.");
-        LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-protection-retained", pendingSuspendContext, response, snapshot);
+        suspendOperation.AppendLog("suspend-protection-retained", response);
     }
 
-    private LidGuardOperationResult ReleaseProtectionIfNoSessionRequiresItInsideGate(string eventName, PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string successMessage)
+    private LidGuardOperationResult ReleaseProtectionIfNoSessionRequiresItInsideGate(SuspendOperation suspendOperation, string successMessage)
     {
         if (HasSessionsKeepingProtectionAppliedInsideGate()) return LidGuardOperationResult.Success();
-        return ReleaseSuspendProtectionInsideGate(eventName, pendingSuspendContext, snapshot, successMessage);
+        return ReleaseSuspendProtectionInsideGate(suspendOperation, successMessage);
     }
 
-    private LidGuardOperationResult ReleaseSuspendProtectionInsideGate(string eventName, PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string successMessage)
+    private LidGuardOperationResult ReleaseSuspendProtectionInsideGate(SuspendOperation suspendOperation, string successMessage)
     {
         if (!_protectionCoordinator.IsApplied) return LidGuardOperationResult.Success();
 
         var restoreResult = RestoreProtection();
         var response = restoreResult.Succeeded ? CreateSuccessResponse(successMessage) : CreateFailureResponse(restoreResult);
-        LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-protection-released", pendingSuspendContext, response, snapshot);
+        suspendOperation.AppendLog("suspend-protection-released", response);
         return restoreResult;
     }
 
@@ -785,7 +789,8 @@ internal sealed class LidGuardRuntimeCoordinator
             return alreadyStoppedResponse;
         }
 
-        return RemoveSnapshotsInsideGate(request, matchingSnapshots, $"Removed {matchingSnapshots.Length} session(s) matching session id \"{request.SessionIdentifier}\".", LidGuardPipeResponseMessageCodes.SessionRemovedMatchingSessionId, [matchingSnapshots.Length.ToString(), request.SessionIdentifier]);
+        var multipleRemovalSuccessMessage = new LidGuardPipeResponseMessage($"Removed {matchingSnapshots.Length} session(s) matching session id \"{request.SessionIdentifier}\".", LidGuardPipeResponseMessageCodes.SessionRemovedMatchingSessionId, [matchingSnapshots.Length.ToString(), request.SessionIdentifier]);
+        return RemoveSnapshotsInsideGate(matchingSnapshots, multipleRemovalSuccessMessage);
     }
 
     private LidGuardPipeResponse RemoveSessionsMatchingProviderInsideGate(LidGuardPipeRequest request)
@@ -811,10 +816,11 @@ internal sealed class LidGuardRuntimeCoordinator
         }
 
         var matchingProviderDisplayText = AgentProviderDisplay.CreateProviderDisplayText(request.Provider, request.ProviderName);
-        return RemoveSnapshotsInsideGate(request, matchingSnapshots, $"Removed {matchingSnapshots.Length} session(s) matching {matchingProviderDisplayText} session id \"{request.SessionIdentifier}\".", LidGuardPipeResponseMessageCodes.SessionRemovedMatchingProviderSessionId, [matchingSnapshots.Length.ToString(), matchingProviderDisplayText, request.SessionIdentifier]);
+        var multipleRemovalSuccessMessage = new LidGuardPipeResponseMessage($"Removed {matchingSnapshots.Length} session(s) matching {matchingProviderDisplayText} session id \"{request.SessionIdentifier}\".", LidGuardPipeResponseMessageCodes.SessionRemovedMatchingProviderSessionId, [matchingSnapshots.Length.ToString(), matchingProviderDisplayText, request.SessionIdentifier]);
+        return RemoveSnapshotsInsideGate(matchingSnapshots, multipleRemovalSuccessMessage);
     }
 
-    private LidGuardPipeResponse RemoveSnapshotsInsideGate(LidGuardPipeRequest request, LidGuardSessionSnapshot[] matchingSnapshots, string multipleRemovalSuccessMessage, string multipleRemovalSuccessMessageCode, string[] multipleRemovalSuccessMessageArguments)
+    private LidGuardPipeResponse RemoveSnapshotsInsideGate(LidGuardSessionSnapshot[] matchingSnapshots, LidGuardPipeResponseMessage multipleRemovalSuccessMessage)
     {
         var lastStopResponse = CreateSuccessResponse(string.Empty);
         foreach (var matchingSnapshot in matchingSnapshots)
@@ -826,18 +832,17 @@ internal sealed class LidGuardRuntimeCoordinator
                 Provider = matchingSnapshot.Provider,
                 ProviderName = matchingSnapshot.ProviderName
             };
-            lastStopResponse = StopInsideGate(stopRequest, $"Removed {sessionKey}.", null, out _, "session-removed", LidGuardPipeCommands.RemoveSession, LidGuardPipeResponseMessageCodes.SessionRemoved, [sessionKey]);
+            var stopSuccessMessage = new LidGuardPipeResponseMessage($"Removed {sessionKey}.", LidGuardPipeResponseMessageCodes.SessionRemoved, [sessionKey]);
+            lastStopResponse = StopInsideGate(stopRequest, stopSuccessMessage, null, out _, "session-removed", LidGuardPipeCommands.RemoveSession);
             if (!lastStopResponse.Succeeded) return lastStopResponse;
         }
 
-        var successMessage = matchingSnapshots.Length == 1 ? lastStopResponse.Message : multipleRemovalSuccessMessage;
-        var successMessageCode = matchingSnapshots.Length == 1 ? lastStopResponse.MessageCode : multipleRemovalSuccessMessageCode;
-        var successMessageArguments = matchingSnapshots.Length == 1 ? lastStopResponse.MessageArguments : multipleRemovalSuccessMessageArguments;
-        if (matchingSnapshots.Length > 1 && TryExtractPostStopScheduleMessage(lastStopResponse.Message, out var postStopScheduleMessage)) successMessage = $"{successMessage} {postStopScheduleMessage}";
-        return CreateSuccessResponse(successMessage, successMessageCode, successMessageArguments, lastStopResponse.SuspendScheduled, lastStopResponse.SuspendMode, lastStopResponse.SuspendDelaySeconds, lastStopResponse.SuspendReasonCode);
+        var successMessage = matchingSnapshots.Length == 1 ? new LidGuardPipeResponseMessage(lastStopResponse.Message, lastStopResponse.MessageCode, lastStopResponse.MessageArguments) : multipleRemovalSuccessMessage;
+        if (matchingSnapshots.Length > 1 && TryExtractPostStopScheduleMessage(lastStopResponse.Message, out var postStopScheduleMessage)) successMessage = successMessage with { Text = $"{successMessage.Text} {postStopScheduleMessage}" };
+        return CreateSuccessResponse(successMessage, SuspendSchedule.FromResponse(lastStopResponse));
     }
 
-    private LidGuardPipeResponse StopInsideGate(LidGuardSessionStopRequest request, string successMessage, LidGuardPipeRequest runtimeRequest, out StopFollowUpAwaitContext stopFollowUpAwaitContext, string eventName = "session-stopped", string commandName = LidGuardPipeCommands.Stop, string successMessageCode = "", string[] successMessageArguments = null)
+    private LidGuardPipeResponse StopInsideGate(LidGuardSessionStopRequest request, LidGuardPipeResponseMessage successMessage, LidGuardPipeRequest runtimeRequest, out StopFollowUpAwaitContext stopFollowUpAwaitContext, string eventName = "session-stopped", string commandName = LidGuardPipeCommands.Stop)
     {
         stopFollowUpAwaitContext = null;
         if (string.IsNullOrWhiteSpace(request.SessionIdentifier))
@@ -863,7 +868,7 @@ internal sealed class LidGuardRuntimeCoordinator
         if (HasSessionsKeepingProtectionAppliedInsideGate())
         {
             ReconfigureSessionTimeoutMonitorInsideGate();
-            var response = CreateSuccessResponse(successMessage, successMessageCode, successMessageArguments);
+            var response = CreateSuccessResponse(successMessage);
             LidGuardRuntimeLogWriter.AppendSessionLog(eventName, request, response, stoppedSnapshot, commandName);
             QueuePostSessionEndWebhookIfRequired(request, stoppedSnapshot, eventName, commandName, _sessionRegistry.ActiveSessionCount);
             return response;
@@ -873,13 +878,13 @@ internal sealed class LidGuardRuntimeCoordinator
         {
             ReconfigureSessionTimeoutMonitorInsideGate();
             ReconfigureServerRuntimeCleanupInsideGate();
-            var response = CreateSuccessResponse(successMessage, successMessageCode, successMessageArguments);
+            var response = CreateSuccessResponse(successMessage);
             LidGuardRuntimeLogWriter.AppendSessionLog(eventName, request, response, stoppedSnapshot, commandName);
             return response;
         }
 
-        var pendingSuspendContext = CreatePendingSuspendContext(request, runtimeRequest, stoppedSnapshot, commandName);
-        var successResponse = HandleSuspendAfterProtectionRetainedOrReleased(pendingSuspendContext, stoppedSnapshot, eventName, successMessage, successMessageCode, successMessageArguments, _sessionRegistry.ActiveSessionCount, out stopFollowUpAwaitContext, out var suspendScheduled);
+        var suspendOperation = new SuspendOperation(CreatePendingSuspendContext(request, runtimeRequest, stoppedSnapshot, commandName), stoppedSnapshot, eventName);
+        var successResponse = HandleSuspendAfterProtectionRetainedOrReleased(suspendOperation, successMessage, _sessionRegistry.ActiveSessionCount, out stopFollowUpAwaitContext, out var suspendScheduled);
         if (!successResponse.Succeeded)
         {
             ReconfigureSessionTimeoutMonitorInsideGate();
@@ -933,13 +938,21 @@ internal sealed class LidGuardRuntimeCoordinator
         return response;
     }
 
-    private StopFollowUpAwaitContext TryCreateStopFollowUpAwaitContextInsideGate(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, LidGuardPipeResponse scheduledResponse, int activeSessionCount, CancellationTokenSource pendingSuspendCancellationTokenSource)
+    private StopFollowUpAwaitContext TryCreateStopFollowUpAwaitContextInsideGate(SuspendOperation suspendOperation, LidGuardPipeResponse scheduledResponse, int activeSessionCount, CancellationTokenSource pendingSuspendCancellationTokenSource)
     {
-        if (!pendingSuspendContext.CanReturnStopContinuation) return null;
-        if (pendingSuspendContext.StopHookAlreadyActive && !_settings.RepeatClosedLidStopFollowUp) return null;
+        if (!suspendOperation.Context.CanReturnStopContinuation) return null;
+        if (suspendOperation.Context.StopHookAlreadyActive && !_settings.RepeatClosedLidStopFollowUp) return null;
         if (!ClosedLidStopFollowUpConfiguration.IsEnabled(_settings, out var followUpWebhookUrl)) return null;
 
-        return new StopFollowUpAwaitContext(pendingSuspendContext, snapshot, eventName, scheduledResponse, activeSessionCount, followUpWebhookUrl, _settings.ClosedLidStopFollowUpDelaySeconds, pendingSuspendCancellationTokenSource, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        return new StopFollowUpAwaitContext
+        {
+            SuspendOperation = suspendOperation,
+            ScheduledResponse = scheduledResponse,
+            ActiveSessionCount = activeSessionCount,
+            FollowUpWebhookUrl = followUpWebhookUrl,
+            ReplyWaitSeconds = _settings.ClosedLidStopFollowUpDelaySeconds,
+            PendingSuspendCancellationTokenSource = pendingSuspendCancellationTokenSource
+        };
     }
 
     private async Task<LidGuardPipeResponse> AwaitStopFollowUpReplyAsync(StopFollowUpAwaitContext stopFollowUpAwaitContext, CancellationToken cancellationToken)
@@ -969,7 +982,7 @@ internal sealed class LidGuardRuntimeCoordinator
             }
             finally { _gate.Release(); }
 
-            var stopFollowUpWebhookRequest = CreateStopFollowUpWebhookRequest(stopFollowUpAwaitContext.PendingSuspendContext, stopFollowUpAwaitContext.Snapshot, stopFollowUpAwaitContext.ActiveSessionCount, stopFollowUpAwaitContext.ReplyWaitSeconds, replyDeadlineUtc, userInterfaceCulture);
+            var stopFollowUpWebhookRequest = CreateStopFollowUpWebhookRequest(stopFollowUpAwaitContext.SuspendOperation, stopFollowUpAwaitContext.ActiveSessionCount, stopFollowUpAwaitContext.ReplyWaitSeconds, replyDeadlineUtc, userInterfaceCulture);
             var startResult = await StopFollowUpWebhookClient.StartAsync(stopFollowUpAwaitContext.FollowUpWebhookUrl, stopFollowUpWebhookRequest, followUpCancellationTokenSource.Token, s_stopFollowUpWebhookTimeout);
             if (!startResult.Succeeded)
             {
@@ -987,7 +1000,7 @@ internal sealed class LidGuardRuntimeCoordinator
 
             if (startResult.Value.ExpiresAtUtc < replyDeadlineUtc) replyDeadlineUtc = startResult.Value.ExpiresAtUtc;
 
-            await PlayClosedLidStopFollowUpSoundAsync(stopFollowUpAwaitContext.PendingSuspendContext, stopFollowUpAwaitContext.Snapshot, stopFollowUpAwaitContext.EventName, closedLidStopFollowUpSound, closedLidStopFollowUpSoundVolumeOverridePercent, followUpCancellationTokenSource.Token);
+            await PlayClosedLidStopFollowUpSoundAsync(stopFollowUpAwaitContext.SuspendOperation, closedLidStopFollowUpSound, closedLidStopFollowUpSoundVolumeOverridePercent, followUpCancellationTokenSource.Token);
 
             while (DateTimeOffset.UtcNow <= replyDeadlineUtc)
             {
@@ -1064,9 +1077,12 @@ internal sealed class LidGuardRuntimeCoordinator
             var immediatePendingSuspendCancellationTokenSource = new CancellationTokenSource();
             _pendingSuspendCancellationTokenSource = immediatePendingSuspendCancellationTokenSource;
             _pendingStopFollowUpStatus = string.Empty;
-            var response = CreateSuccessResponse($"Canceled the ask-before-sleep reply wait. Scheduled {stopFollowUpAwaitContext.ScheduledResponse.SuspendMode} {DescribePostStopSuspendDelay(0)} {DescribeSuspendReason(stopFollowUpAwaitContext.ActiveSessionCount)}", stopFollowUpAwaitContext.ScheduledResponse.MessageCode, stopFollowUpAwaitContext.ScheduledResponse.MessageArguments, true, stopFollowUpAwaitContext.ScheduledResponse.SuspendMode, 0, stopFollowUpAwaitContext.ScheduledResponse.SuspendReasonCode, stopFollowUpStatus: StopFollowUpStatuses.Canceled);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{stopFollowUpAwaitContext.EventName}-stop-follow-up-canceled-suspend-immediate", stopFollowUpAwaitContext.PendingSuspendContext, response, stopFollowUpAwaitContext.Snapshot);
-            _ = SuspendAfterDelayAsync(stopFollowUpAwaitContext.PendingSuspendContext, stopFollowUpAwaitContext.Snapshot, stopFollowUpAwaitContext.EventName, CreateSuspendWebhookReason(stopFollowUpAwaitContext.ActiveSessionCount), stopFollowUpAwaitContext.ActiveSessionCount, 0, immediatePendingSuspendCancellationTokenSource, null);
+            var scheduledResponse = stopFollowUpAwaitContext.ScheduledResponse;
+            var responseMessage = new LidGuardPipeResponseMessage($"Canceled the ask-before-sleep reply wait. Scheduled {scheduledResponse.SuspendMode} {DescribePostStopSuspendDelay(0)} {DescribeSuspendReason(stopFollowUpAwaitContext.ActiveSessionCount)}", scheduledResponse.MessageCode, scheduledResponse.MessageArguments);
+            var suspendSchedule = new SuspendSchedule(scheduledResponse.SuspendMode, 0, scheduledResponse.SuspendReasonCode);
+            var response = CreateSuccessResponse(responseMessage, suspendSchedule, new StopFollowUpOutcome(StopFollowUpStatuses.Canceled));
+            stopFollowUpAwaitContext.SuspendOperation.AppendLog("stop-follow-up-canceled-suspend-immediate", response);
+            _ = SuspendAfterDelayAsync(stopFollowUpAwaitContext.SuspendOperation, CreateSuspendWebhookReason(stopFollowUpAwaitContext.ActiveSessionCount), stopFollowUpAwaitContext.ActiveSessionCount, 0, immediatePendingSuspendCancellationTokenSource, null);
             return response;
         }
         finally { _gate.Release(); }
@@ -1080,19 +1096,20 @@ internal sealed class LidGuardRuntimeCoordinator
             _pendingStopFollowUpStatus = string.Empty;
             CancelPendingSuspend(true);
 
-            RestoreTranscriptMonitorSession(stopFollowUpAwaitContext.Snapshot);
+            var stoppedSnapshot = stopFollowUpAwaitContext.SuspendOperation.Snapshot;
+            RestoreTranscriptMonitorSession(stoppedSnapshot);
             var startRequest = new LidGuardSessionStartRequest
             {
-                SessionIdentifier = stopFollowUpAwaitContext.Snapshot.SessionIdentifier,
-                Provider = stopFollowUpAwaitContext.Snapshot.Provider,
-                ProviderName = stopFollowUpAwaitContext.Snapshot.ProviderName,
-                StartedAt = stopFollowUpAwaitContext.Snapshot.StartedAt,
+                SessionIdentifier = stoppedSnapshot.SessionIdentifier,
+                Provider = stoppedSnapshot.Provider,
+                ProviderName = stoppedSnapshot.ProviderName,
+                StartedAt = stoppedSnapshot.StartedAt,
                 LastActivityAt = DateTimeOffset.UtcNow,
-                WatchedProcessIdentifier = stopFollowUpAwaitContext.Snapshot.WatchedProcessIdentifier,
-                WatchRegistrationKind = stopFollowUpAwaitContext.Snapshot.WatchRegistrationKind,
-                InputPromptPreview = stopFollowUpAwaitContext.Snapshot.InputPromptPreview,
-                WorkingDirectory = stopFollowUpAwaitContext.Snapshot.WorkingDirectory,
-                TranscriptPath = stopFollowUpAwaitContext.Snapshot.TranscriptPath
+                WatchedProcessIdentifier = stoppedSnapshot.WatchedProcessIdentifier,
+                WatchRegistrationKind = stoppedSnapshot.WatchRegistrationKind,
+                InputPromptPreview = stoppedSnapshot.InputPromptPreview,
+                WorkingDirectory = stoppedSnapshot.WorkingDirectory,
+                TranscriptPath = stoppedSnapshot.TranscriptPath
             };
             var restoredSnapshot = _sessionRegistry.StartOrUpdate(startRequest);
             CancelServerRuntimeCleanupInsideGate();
@@ -1101,45 +1118,47 @@ internal sealed class LidGuardRuntimeCoordinator
             EnsureEmergencyHibernationThermalMonitor();
             var protectionResult = EnsureProtection();
             var responseMessage = protectionResult.Succeeded ? $"Blocked stop for {restoredSnapshot.Key} because a closed-lid stop follow-up reply arrived." : $"Blocked stop for {restoredSnapshot.Key} because a closed-lid stop follow-up reply arrived. {CreateResultMessage(protectionResult)}";
-            var response = CreateSuccessResponse(responseMessage, stopContinuationRequested: true, stopContinuationPrompt: reply, stopFollowUpStatus: StopFollowUpStatuses.ReplyReceived);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{stopFollowUpAwaitContext.EventName}-stop-follow-up-reply-received", stopFollowUpAwaitContext.PendingSuspendContext, response, restoredSnapshot);
+            var response = CreateSuccessResponse(new LidGuardPipeResponseMessage(responseMessage), stopFollowUpOutcome: new StopFollowUpOutcome(StopFollowUpStatuses.ReplyReceived, reply));
+            var restoredSuspendOperation = stopFollowUpAwaitContext.SuspendOperation with { Snapshot = restoredSnapshot };
+            restoredSuspendOperation.AppendLog("stop-follow-up-reply-received", response);
             return response;
         }
         finally { _gate.Release(); }
     }
 
-    private LidGuardPipeResponse HandleSuspendAfterProtectionRetainedOrReleased(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, string successMessage, string successMessageCode, string[] successMessageArguments, int activeSessionCount, out StopFollowUpAwaitContext stopFollowUpAwaitContext, out bool suspendScheduled)
+    private LidGuardPipeResponse HandleSuspendAfterProtectionRetainedOrReleased(SuspendOperation suspendOperation, LidGuardPipeResponseMessage successMessage, int activeSessionCount, out StopFollowUpAwaitContext stopFollowUpAwaitContext, out bool suspendScheduled)
     {
         stopFollowUpAwaitContext = null;
         suspendScheduled = false;
         var closedLidPolicyApplicability = EvaluateSuspendPolicyApplicability("suspend");
         if (!closedLidPolicyApplicability.IsApplicable)
         {
-            var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(eventName, pendingSuspendContext, snapshot, "Released LidGuard protection because pending suspend is not applicable.");
+            var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(suspendOperation, "Released LidGuard protection because pending suspend is not applicable.");
             if (!releaseResult.Succeeded) return CreateFailureResponse(releaseResult);
 
             var response = CreateSuccessResponse(closedLidPolicyApplicability.Message);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-skipped", pendingSuspendContext, response, snapshot);
-            return CreateSuccessResponse(successMessage);
+            suspendOperation.AppendLog("suspend-skipped", response);
+            return CreateSuccessResponse(successMessage.Text);
         }
 
-        LogSuspendProtectionRetainedInsideGate(eventName, pendingSuspendContext, snapshot);
+        LogSuspendProtectionRetainedInsideGate(suspendOperation);
         var suspendMode = _settings.SuspendMode;
-        var postStopSuspendDelaySeconds = GetPostStopSuspendDelaySeconds(pendingSuspendContext);
+        var postStopSuspendDelaySeconds = GetPostStopSuspendDelaySeconds(suspendOperation.Context);
         var scheduledResponse = CreateSuccessResponse($"Scheduled {suspendMode} {DescribePostStopSuspendDelay(postStopSuspendDelaySeconds)} {DescribeSuspendReason(activeSessionCount)}");
-        LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-scheduled", pendingSuspendContext, scheduledResponse, snapshot);
+        suspendOperation.AppendLog("suspend-scheduled", scheduledResponse);
         suspendScheduled = true;
         CancelPendingSuspend();
         var pendingSuspendCancellationTokenSource = new CancellationTokenSource();
         _pendingSuspendCancellationTokenSource = pendingSuspendCancellationTokenSource;
         _pendingStopFollowUpStatus = string.Empty;
-        stopFollowUpAwaitContext = TryCreateStopFollowUpAwaitContextInsideGate(pendingSuspendContext, snapshot, eventName, scheduledResponse, activeSessionCount, pendingSuspendCancellationTokenSource);
-        _ = SuspendAfterDelayAsync(pendingSuspendContext, snapshot, eventName, CreateSuspendWebhookReason(activeSessionCount), activeSessionCount, postStopSuspendDelaySeconds, pendingSuspendCancellationTokenSource, stopFollowUpAwaitContext);
+        stopFollowUpAwaitContext = TryCreateStopFollowUpAwaitContextInsideGate(suspendOperation, scheduledResponse, activeSessionCount, pendingSuspendCancellationTokenSource);
+        _ = SuspendAfterDelayAsync(suspendOperation, CreateSuspendWebhookReason(activeSessionCount), activeSessionCount, postStopSuspendDelaySeconds, pendingSuspendCancellationTokenSource, stopFollowUpAwaitContext);
         var suspendReasonCode = activeSessionCount == 0 ? LidGuardPipeResponseMessageCodes.SuspendReasonCompleted : LidGuardPipeResponseMessageCodes.SuspendReasonSoftLocked;
-        return CreateSuccessResponse($"{successMessage} Scheduled {suspendMode} {DescribePostStopSuspendDelay(postStopSuspendDelaySeconds)} {DescribeSuspendReason(activeSessionCount)}", successMessageCode, successMessageArguments, true, suspendMode, postStopSuspendDelaySeconds, suspendReasonCode);
+        var scheduledSuccessMessage = successMessage with { Text = $"{successMessage.Text} Scheduled {suspendMode} {DescribePostStopSuspendDelay(postStopSuspendDelaySeconds)} {DescribeSuspendReason(activeSessionCount)}" };
+        return CreateSuccessResponse(scheduledSuccessMessage, new SuspendSchedule(suspendMode, postStopSuspendDelaySeconds, suspendReasonCode));
     }
 
-    private async Task SuspendAfterDelayAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, int postStopSuspendDelaySeconds, CancellationTokenSource pendingSuspendCancellationTokenSource, StopFollowUpAwaitContext stopFollowUpAwaitContext)
+    private async Task SuspendAfterDelayAsync(SuspendOperation suspendOperation, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, int postStopSuspendDelaySeconds, CancellationTokenSource pendingSuspendCancellationTokenSource, StopFollowUpAwaitContext stopFollowUpAwaitContext)
     {
         var preSuspendWebhookAttempted = false;
         try
@@ -1155,8 +1174,8 @@ internal sealed class LidGuardRuntimeCoordinator
                 {
                     CancelStopFollowUpBeforeStart(stopFollowUpAwaitContext);
                     var canceledResponse = CreateSuccessResponse("Skipped pending suspend because a session became active before suspend ran.");
-                    LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, canceledResponse, snapshot);
-                    QueuePostSessionEndWebhookForCanceledSuspendInsideGate(pendingSuspendContext, snapshot, eventName, _sessionRegistry.ActiveSessionCount);
+                    suspendOperation.AppendLog("suspend-canceled", canceledResponse);
+                    QueuePostSessionEndWebhookForCanceledSuspendInsideGate(suspendOperation, _sessionRegistry.ActiveSessionCount);
                     return;
                 }
 
@@ -1164,17 +1183,17 @@ internal sealed class LidGuardRuntimeCoordinator
                 if (!closedLidPolicyApplicability.IsApplicable)
                 {
                     CancelStopFollowUpBeforeStart(stopFollowUpAwaitContext);
-                    var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(eventName, pendingSuspendContext, snapshot, "Released LidGuard protection because pending suspend was canceled before the pre-suspend webhook.");
+                    var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(suspendOperation, "Released LidGuard protection because pending suspend was canceled before the pre-suspend webhook.");
                     if (!releaseResult.Succeeded)
                     {
                         var failedResponse = CreateFailureResponse(releaseResult);
-                        LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, failedResponse, snapshot);
+                        suspendOperation.AppendLog("suspend-canceled", failedResponse);
                         return;
                     }
 
                     var canceledResponse = CreateSuccessResponse(closedLidPolicyApplicability.Message);
-                    LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, canceledResponse, snapshot);
-                    QueuePostSessionEndWebhookForCanceledSuspendInsideGate(pendingSuspendContext, snapshot, eventName, _sessionRegistry.ActiveSessionCount);
+                    suspendOperation.AppendLog("suspend-canceled", canceledResponse);
+                    QueuePostSessionEndWebhookForCanceledSuspendInsideGate(suspendOperation, _sessionRegistry.ActiveSessionCount);
                     return;
                 }
 
@@ -1192,37 +1211,37 @@ internal sealed class LidGuardRuntimeCoordinator
                 var closedLidPolicyApplicability = EvaluateSuspendPolicyApplicability("suspend");
                 if (!closedLidPolicyApplicability.IsApplicable)
                 {
-                    var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(eventName, pendingSuspendContext, snapshot, "Released LidGuard protection because pending suspend was canceled after the stop follow-up ended because the lid is no longer closed.");
+                    var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(suspendOperation, "Released LidGuard protection because pending suspend was canceled after the stop follow-up ended because the lid is no longer closed.");
                     if (!releaseResult.Succeeded)
                     {
                         var failedResponse = CreateFailureResponse(releaseResult);
-                        LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, failedResponse, snapshot);
+                        suspendOperation.AppendLog("suspend-canceled", failedResponse);
                         return;
                     }
 
                     var canceledResponse = CreateSuccessResponse(closedLidPolicyApplicability.Message);
-                    LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, canceledResponse, snapshot);
-                    QueuePostSessionEndWebhookForCanceledSuspendInsideGate(pendingSuspendContext, snapshot, eventName, _sessionRegistry.ActiveSessionCount);
+                    suspendOperation.AppendLog("suspend-canceled", canceledResponse);
+                    QueuePostSessionEndWebhookForCanceledSuspendInsideGate(suspendOperation, _sessionRegistry.ActiveSessionCount);
                     return;
                 }
             }
             finally { _gate.Release(); }
 
             preSuspendWebhookAttempted = true;
-            await SendPreSuspendWebhookAsync(pendingSuspendContext, snapshot, eventName, suspendWebhookReason, suspendTriggerSessionCount, pendingSuspendCancellationTokenSource.Token);
-            await PlayPostStopSuspendSoundAsync(pendingSuspendContext, snapshot, eventName, postStopSuspendSound, postStopSuspendSoundVolumeOverridePercent, pendingSuspendCancellationTokenSource.Token);
-            await RequestSuspendAsync(pendingSuspendContext, snapshot, eventName, suspendWebhookReason, suspendTriggerSessionCount, pendingSuspendCancellationTokenSource.Token);
+            await SendPreSuspendWebhookAsync(suspendOperation, suspendWebhookReason, suspendTriggerSessionCount, pendingSuspendCancellationTokenSource.Token);
+            await PlayPostStopSuspendSoundAsync(suspendOperation, postStopSuspendSound, postStopSuspendSoundVolumeOverridePercent, pendingSuspendCancellationTokenSource.Token);
+            await RequestSuspendAsync(suspendOperation, suspendWebhookReason, suspendTriggerSessionCount, pendingSuspendCancellationTokenSource.Token);
         }
         catch (OperationCanceledException) when (!preSuspendWebhookAttempted)
         {
             var suppressPostSessionEndWebhook = await ShouldSuppressPostSessionEndWebhookOnPendingSuspendCancellationAsync(pendingSuspendCancellationTokenSource);
-            if (!suppressPostSessionEndWebhook) await QueuePostSessionEndWebhookForCanceledSuspendAsync(pendingSuspendContext, snapshot, eventName);
+            if (!suppressPostSessionEndWebhook) await QueuePostSessionEndWebhookForCanceledSuspendAsync(suspendOperation);
         }
         catch (OperationCanceledException) { }
         finally { await ClearPendingSuspendAsync(pendingSuspendCancellationTokenSource); }
     }
 
-    private async Task RequestSuspendAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, CancellationToken cancellationToken)
+    private async Task RequestSuspendAsync(SuspendOperation suspendOperation, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, CancellationToken cancellationToken)
     {
         var suspendMode = SystemSuspendMode.Sleep;
         var suspendHistoryEntryCount = (int?)null;
@@ -1233,32 +1252,32 @@ internal sealed class LidGuardRuntimeCoordinator
             if (HasSessionsKeepingProtectionAppliedInsideGate())
             {
                 var canceledResponse = CreateSuccessResponse("Skipped pending suspend because a session became active before suspend was requested.");
-                LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, canceledResponse, snapshot);
+                suspendOperation.AppendLog("suspend-canceled", canceledResponse);
                 return;
             }
 
             var closedLidPolicyApplicability = EvaluateSuspendPolicyApplicability("suspend");
             if (!closedLidPolicyApplicability.IsApplicable)
             {
-                var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(eventName, pendingSuspendContext, snapshot, "Released LidGuard protection because pending suspend was canceled before the suspend request.");
+                var releaseResult = ReleaseProtectionIfNoSessionRequiresItInsideGate(suspendOperation, "Released LidGuard protection because pending suspend was canceled before the suspend request.");
                 if (!releaseResult.Succeeded)
                 {
                     var failedResponse = CreateFailureResponse(releaseResult);
-                    LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, failedResponse, snapshot);
+                    suspendOperation.AppendLog("suspend-canceled", failedResponse);
                     return;
                 }
 
                 var canceledResponse = CreateSuccessResponse(closedLidPolicyApplicability.Message);
-                LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-canceled", pendingSuspendContext, canceledResponse, snapshot);
+                suspendOperation.AppendLog("suspend-canceled", canceledResponse);
                 return;
             }
 
-            ReleaseSuspendProtectionInsideGate(eventName, pendingSuspendContext, snapshot, "Released LidGuard protection immediately before requesting suspend.");
+            ReleaseSuspendProtectionInsideGate(suspendOperation, "Released LidGuard protection immediately before requesting suspend.");
             suspendMode = _settings.SuspendMode;
             suspendHistoryEntryCount = _settings.SuspendHistoryEntryCount;
             activeSessionCount = _sessionRegistry.ActiveSessionCount;
             var requestingResponse = CreateSuccessResponse($"Requesting {suspendMode} {DescribeSuspendReason(activeSessionCount)}");
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-requesting", pendingSuspendContext, requestingResponse, snapshot);
+            suspendOperation.AppendLog("suspend-requesting", requestingResponse);
         }
         finally { _gate.Release(); }
 
@@ -1270,13 +1289,13 @@ internal sealed class LidGuardRuntimeCoordinator
             Reason = suspendWebhookReason,
             Succeeded = suspendResult.Succeeded,
             Message = suspendResult.Succeeded ? CreateSuspendHistorySuccessMessage(suspendResult, $"Requested {suspendMode} {DescribeSuspendReason(activeSessionCount)}") : CreateResultMessage(suspendResult),
-            EventName = suspendResult.Succeeded ? $"{eventName}-suspend-requested" : $"{eventName}-suspend-failed",
-            CommandName = pendingSuspendContext.CommandName,
-            Provider = pendingSuspendContext.Provider,
-            ProviderName = pendingSuspendContext.ProviderName,
-            SessionIdentifier = pendingSuspendContext.SessionIdentifier,
-            WorkingDirectory = pendingSuspendContext.WorkingDirectory,
-            SessionStateReason = pendingSuspendContext.SessionStateReason,
+            EventName = suspendResult.Succeeded ? $"{suspendOperation.EventName}-suspend-requested" : $"{suspendOperation.EventName}-suspend-failed",
+            CommandName = suspendOperation.Context.CommandName,
+            Provider = suspendOperation.Context.Provider,
+            ProviderName = suspendOperation.Context.ProviderName,
+            SessionIdentifier = suspendOperation.Context.SessionIdentifier,
+            WorkingDirectory = suspendOperation.Context.WorkingDirectory,
+            SessionStateReason = suspendOperation.Context.SessionStateReason,
             ActiveSessionCount = activeSessionCount,
             SuspendTriggerSessionCount = suspendTriggerSessionCount
         };
@@ -1287,7 +1306,7 @@ internal sealed class LidGuardRuntimeCoordinator
             try
             {
                 var response = CreateSuccessResponse(CreateSuspendHistorySuccessMessage(suspendResult, $"Requested {suspendMode} {DescribeSuspendReason(activeSessionCount)}"));
-                LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-requested", pendingSuspendContext, response, snapshot);
+                suspendOperation.AppendLog("suspend-requested", response);
             }
             finally { _gate.Release(); }
 
@@ -1298,7 +1317,7 @@ internal sealed class LidGuardRuntimeCoordinator
         try
         {
             var response = CreateFailureResponse(suspendResult);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-failed", pendingSuspendContext, response, snapshot);
+            suspendOperation.AppendLog("suspend-failed", response);
         }
         finally { _gate.Release(); }
     }
@@ -1337,12 +1356,12 @@ internal sealed class LidGuardRuntimeCoordinator
         pendingSuspendCancellationTokenSource.Dispose();
     }
 
-    private async Task PlayPostStopSuspendSoundAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, string postStopSuspendSound, int? postStopSuspendSoundVolumeOverridePercent, CancellationToken cancellationToken)
+    private async Task PlayPostStopSuspendSoundAsync(SuspendOperation suspendOperation, string postStopSuspendSound, int? postStopSuspendSoundVolumeOverridePercent, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(postStopSuspendSound)) return;
 
         var playbackResult = await _soundPlaybackCoordinator.PlayAsync(postStopSuspendSound, postStopSuspendSoundVolumeOverridePercent, "Post-stop suspend sound", cancellationToken);
-        foreach (var volumeWarningResult in playbackResult.VolumeWarningResults) await AppendPostStopSuspendSoundVolumeWarningAsync(pendingSuspendContext, snapshot, eventName, volumeWarningResult);
+        foreach (var volumeWarningResult in playbackResult.VolumeWarningResults) await AppendPostStopSuspendSoundVolumeWarningAsync(suspendOperation, volumeWarningResult);
 
         if (playbackResult.PlaybackResult.Succeeded)
         {
@@ -1350,7 +1369,7 @@ internal sealed class LidGuardRuntimeCoordinator
             try
             {
                 var response = CreateSuccessResponse($"Played post-stop suspend sound: {postStopSuspendSound}.");
-                LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-sound-played", pendingSuspendContext, response, snapshot);
+                suspendOperation.AppendLog("suspend-sound-played", response);
             }
             finally { _gate.Release(); }
 
@@ -1361,17 +1380,17 @@ internal sealed class LidGuardRuntimeCoordinator
         try
         {
             var response = CreateFailureResponse(playbackResult.PlaybackResult);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-sound-failed", pendingSuspendContext, response, snapshot);
+            suspendOperation.AppendLog("suspend-sound-failed", response);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task PlayClosedLidStopFollowUpSoundAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, string closedLidStopFollowUpSound, int? closedLidStopFollowUpSoundVolumeOverridePercent, CancellationToken cancellationToken)
+    private async Task PlayClosedLidStopFollowUpSoundAsync(SuspendOperation suspendOperation, string closedLidStopFollowUpSound, int? closedLidStopFollowUpSoundVolumeOverridePercent, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(closedLidStopFollowUpSound)) return;
 
         var playbackResult = await _soundPlaybackCoordinator.PlayAsync(closedLidStopFollowUpSound, closedLidStopFollowUpSoundVolumeOverridePercent, "Closed-lid stop follow-up sound", cancellationToken);
-        foreach (var volumeWarningResult in playbackResult.VolumeWarningResults) await AppendClosedLidStopFollowUpSoundVolumeWarningAsync(pendingSuspendContext, snapshot, eventName, volumeWarningResult);
+        foreach (var volumeWarningResult in playbackResult.VolumeWarningResults) await AppendClosedLidStopFollowUpSoundVolumeWarningAsync(suspendOperation, volumeWarningResult);
 
         if (playbackResult.PlaybackResult.Succeeded)
         {
@@ -1379,7 +1398,7 @@ internal sealed class LidGuardRuntimeCoordinator
             try
             {
                 var response = CreateSuccessResponse($"Played closed-lid stop follow-up sound: {closedLidStopFollowUpSound}.");
-                LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-stop-follow-up-sound-played", pendingSuspendContext, response, snapshot);
+                suspendOperation.AppendLog("stop-follow-up-sound-played", response);
             }
             finally { _gate.Release(); }
 
@@ -1390,36 +1409,36 @@ internal sealed class LidGuardRuntimeCoordinator
         try
         {
             var response = CreateFailureResponse(playbackResult.PlaybackResult);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-stop-follow-up-sound-failed", pendingSuspendContext, response, snapshot);
+            suspendOperation.AppendLog("stop-follow-up-sound-failed", response);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task AppendPostStopSuspendSoundVolumeWarningAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, LidGuardOperationResult volumeWarningResult)
+    private async Task AppendPostStopSuspendSoundVolumeWarningAsync(SuspendOperation suspendOperation, LidGuardOperationResult volumeWarningResult)
     {
         await _gate.WaitAsync(CancellationToken.None);
         try
         {
             var response = CreateSuccessResponse($"Warning: {CreateResultMessage(volumeWarningResult)}");
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-sound-volume-warning", pendingSuspendContext, response, snapshot);
+            suspendOperation.AppendLog("suspend-sound-volume-warning", response);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task AppendClosedLidStopFollowUpSoundVolumeWarningAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, LidGuardOperationResult volumeWarningResult)
+    private async Task AppendClosedLidStopFollowUpSoundVolumeWarningAsync(SuspendOperation suspendOperation, LidGuardOperationResult volumeWarningResult)
     {
         await _gate.WaitAsync(CancellationToken.None);
         try
         {
             var response = CreateSuccessResponse($"Warning: {CreateResultMessage(volumeWarningResult)}");
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-stop-follow-up-sound-volume-warning", pendingSuspendContext, response, snapshot);
+            suspendOperation.AppendLog("stop-follow-up-sound-volume-warning", response);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task SendPreSuspendWebhookAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, CancellationToken cancellationToken)
+    private async Task SendPreSuspendWebhookAsync(SuspendOperation suspendOperation, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, CancellationToken cancellationToken)
     {
-        if (pendingSuspendContext.SuppressWebhooks) return;
+        if (suspendOperation.Context.SuppressWebhooks) return;
 
         string preSuspendWebhookUrl;
         string userInterfaceCulture;
@@ -1431,7 +1450,7 @@ internal sealed class LidGuardRuntimeCoordinator
         }
         finally { _gate.Release(); }
 
-        var webhookRequest = CreatePreSuspendWebhookRequest(pendingSuspendContext, snapshot, suspendWebhookReason, suspendTriggerSessionCount, userInterfaceCulture);
+        var webhookRequest = CreatePreSuspendWebhookRequest(suspendOperation, suspendWebhookReason, suspendTriggerSessionCount, userInterfaceCulture);
         var sendResult = await SuspendWebhookSender.SendAsync(preSuspendWebhookUrl, webhookRequest, cancellationToken, s_preSuspendWebhookTimeout);
         if (sendResult.Succeeded)
         {
@@ -1441,7 +1460,7 @@ internal sealed class LidGuardRuntimeCoordinator
                 try
                 {
                     var response = CreateSuccessResponse("Sent pre-suspend webhook.");
-                    LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-webhook-sent", pendingSuspendContext, response, snapshot);
+                    suspendOperation.AppendLog("suspend-webhook-sent", response);
                 }
                 finally { _gate.Release(); }
             }
@@ -1453,12 +1472,12 @@ internal sealed class LidGuardRuntimeCoordinator
         try
         {
             var response = CreateFailureResponse(sendResult);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{eventName}-suspend-webhook-failed", pendingSuspendContext, response, snapshot);
+            suspendOperation.AppendLog("suspend-webhook-failed", response);
         }
         finally { _gate.Release(); }
     }
 
-    private static LidGuardWebhookRequest CreatePreSuspendWebhookRequest(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, string userInterfaceCulture)
+    private static LidGuardWebhookRequest CreatePreSuspendWebhookRequest(SuspendOperation suspendOperation, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, string userInterfaceCulture)
     {
         var webhookRequest = new LidGuardWebhookRequest
         {
@@ -1468,14 +1487,21 @@ internal sealed class LidGuardRuntimeCoordinator
             SoftLockedSessionCount = suspendWebhookReason == SuspendWebhookReason.SoftLocked ? suspendTriggerSessionCount : null
         };
 
-        if (!pendingSuspendContext.IsProviderSessionEnd) return webhookRequest;
+        if (!suspendOperation.Context.IsProviderSessionEnd) return webhookRequest;
 
-        return CreateSessionEndWebhookRequest(LidGuardWebhookEventTypes.PreSuspend, suspendWebhookReason.ToString(), snapshot, string.IsNullOrWhiteSpace(pendingSuspendContext.SessionEndReason) ? pendingSuspendContext.CommandName : pendingSuspendContext.SessionEndReason, suspendTriggerSessionCount, pendingSuspendContext.ProviderSessionEndedAt ?? DateTimeOffset.UtcNow, userInterfaceCulture, suspendWebhookReason == SuspendWebhookReason.SoftLocked ? suspendTriggerSessionCount : null, pendingSuspendContext.LastAssistantMessage);
+        return CreateSessionEndWebhookRequest(LidGuardWebhookEventTypes.PreSuspend, suspendWebhookReason.ToString(), CreateSessionEndWebhookDetails(suspendOperation, suspendTriggerSessionCount), userInterfaceCulture, webhookRequest.SoftLockedSessionCount);
     }
 
-    private static LidGuardWebhookRequest CreateStopFollowUpWebhookRequest(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, int activeSessionCount, int replyWaitSeconds, DateTimeOffset replyDeadlineUtc, string userInterfaceCulture)
+    private static SessionEndWebhookDetails CreateSessionEndWebhookDetails(SuspendOperation suspendOperation, int activeSessionCount)
     {
-        var webhookRequest = CreateSessionEndWebhookRequest(LidGuardWebhookEventTypes.StopFollowUp, LidGuardWebhookReasons.AwaitingReply, snapshot, string.IsNullOrWhiteSpace(pendingSuspendContext.SessionEndReason) ? pendingSuspendContext.CommandName : pendingSuspendContext.SessionEndReason, activeSessionCount, pendingSuspendContext.ProviderSessionEndedAt ?? DateTimeOffset.UtcNow, userInterfaceCulture, null, pendingSuspendContext.LastAssistantMessage);
+        var context = suspendOperation.Context;
+        var endReason = string.IsNullOrWhiteSpace(context.SessionEndReason) ? context.CommandName : context.SessionEndReason;
+        return new SessionEndWebhookDetails(suspendOperation.Snapshot, endReason, activeSessionCount, context.ProviderSessionEndedAt ?? DateTimeOffset.UtcNow, context.LastAssistantMessage);
+    }
+
+    private static LidGuardWebhookRequest CreateStopFollowUpWebhookRequest(SuspendOperation suspendOperation, int activeSessionCount, int replyWaitSeconds, DateTimeOffset replyDeadlineUtc, string userInterfaceCulture)
+    {
+        var webhookRequest = CreateSessionEndWebhookRequest(LidGuardWebhookEventTypes.StopFollowUp, LidGuardWebhookReasons.AwaitingReply, CreateSessionEndWebhookDetails(suspendOperation, activeSessionCount), userInterfaceCulture);
         return new LidGuardWebhookRequest
         {
             EventType = webhookRequest.EventType,
@@ -1499,25 +1525,29 @@ internal sealed class LidGuardRuntimeCoordinator
         };
     }
 
-    private static LidGuardWebhookRequest CreateSessionEndWebhookRequest(string eventType, string reason, LidGuardSessionSnapshot snapshot, string endReason, int activeSessionCount, DateTimeOffset endedAtUtc, string userInterfaceCulture, int? softLockedSessionCount = null, string lastAssistantMessage = "") => new()
+    private static LidGuardWebhookRequest CreateSessionEndWebhookRequest(string eventType, string reason, SessionEndWebhookDetails details, string userInterfaceCulture, int? softLockedSessionCount = null)
     {
-        EventType = eventType,
-        Reason = reason,
-        UserInterfaceCulture = userInterfaceCulture,
-        SoftLockedSessionCount = softLockedSessionCount,
-        Provider = snapshot.Provider.ToString(),
-        ProviderName = string.IsNullOrWhiteSpace(snapshot.ProviderName) ? null : snapshot.ProviderName,
-        SessionIdentifier = snapshot.SessionIdentifier,
-        StartedAtUtc = snapshot.StartedAt,
-        LastActivityAtUtc = snapshot.LastActivityAt,
-        EndedAtUtc = endedAtUtc,
-        EndReason = endReason,
-        ActiveSessionCount = activeSessionCount,
-        InputPromptPreview = string.IsNullOrWhiteSpace(snapshot.InputPromptPreview) ? null : snapshot.InputPromptPreview,
-        LastAssistantMessage = string.IsNullOrWhiteSpace(lastAssistantMessage) ? AgentTranscriptAssistantMessageExtractor.CreateLastAssistantMessage(snapshot.Provider, snapshot.TranscriptPath) : lastAssistantMessage,
-        WorkingDirectory = string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? null : snapshot.WorkingDirectory,
-        TranscriptPath = string.IsNullOrWhiteSpace(snapshot.TranscriptPath) ? null : snapshot.TranscriptPath
-    };
+        var snapshot = details.Snapshot;
+        return new LidGuardWebhookRequest
+        {
+            EventType = eventType,
+            Reason = reason,
+            UserInterfaceCulture = userInterfaceCulture,
+            SoftLockedSessionCount = softLockedSessionCount,
+            Provider = snapshot.Provider.ToString(),
+            ProviderName = string.IsNullOrWhiteSpace(snapshot.ProviderName) ? null : snapshot.ProviderName,
+            SessionIdentifier = snapshot.SessionIdentifier,
+            StartedAtUtc = snapshot.StartedAt,
+            LastActivityAtUtc = snapshot.LastActivityAt,
+            EndedAtUtc = details.EndedAtUtc,
+            EndReason = details.EndReason,
+            ActiveSessionCount = details.ActiveSessionCount,
+            InputPromptPreview = string.IsNullOrWhiteSpace(snapshot.InputPromptPreview) ? null : snapshot.InputPromptPreview,
+            LastAssistantMessage = string.IsNullOrWhiteSpace(details.LastAssistantMessage) ? AgentTranscriptAssistantMessageExtractor.CreateLastAssistantMessage(snapshot.Provider, snapshot.TranscriptPath) : details.LastAssistantMessage,
+            WorkingDirectory = string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? null : snapshot.WorkingDirectory,
+            TranscriptPath = string.IsNullOrWhiteSpace(snapshot.TranscriptPath) ? null : snapshot.TranscriptPath
+        };
+    }
 
     private static bool TryResolveStopFollowUpPollUri(string webhookUrl, string replyPollUrl, out Uri replyPollUri, out string message)
     {
@@ -1592,27 +1622,32 @@ internal sealed class LidGuardRuntimeCoordinator
         await _gate.WaitAsync(CancellationToken.None);
         try
         {
-            var response = CreateSuccessResponse(message, stopFollowUpStatus: stopFollowUpStatus);
-            LidGuardRuntimeLogWriter.AppendSessionLog($"{stopFollowUpAwaitContext.EventName}-stop-follow-up-{stopFollowUpStatus}", stopFollowUpAwaitContext.PendingSuspendContext, response, stopFollowUpAwaitContext.Snapshot);
+            var response = CreateSuccessResponse(new LidGuardPipeResponseMessage(message), stopFollowUpOutcome: new StopFollowUpOutcome(stopFollowUpStatus));
+            stopFollowUpAwaitContext.SuspendOperation.AppendLog($"stop-follow-up-{stopFollowUpStatus}", response);
         }
         finally { _gate.Release(); }
     }
 
     private LidGuardPipeResponse CreateStopFollowUpResponse(LidGuardPipeResponse scheduledResponse, string stopFollowUpStatus)
-        => CreateSuccessResponse(scheduledResponse.Message, scheduledResponse.MessageCode, scheduledResponse.MessageArguments, scheduledResponse.SuspendScheduled, scheduledResponse.SuspendMode, scheduledResponse.SuspendDelaySeconds, scheduledResponse.SuspendReasonCode, stopFollowUpStatus: stopFollowUpStatus);
+    {
+        var responseMessage = new LidGuardPipeResponseMessage(scheduledResponse.Message, scheduledResponse.MessageCode, scheduledResponse.MessageArguments);
+        return CreateSuccessResponse(responseMessage, SuspendSchedule.FromResponse(scheduledResponse), new StopFollowUpOutcome(stopFollowUpStatus));
+    }
 
-    private async Task QueuePostSessionEndWebhookForCanceledSuspendAsync(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName)
+    private async Task QueuePostSessionEndWebhookForCanceledSuspendAsync(SuspendOperation suspendOperation)
     {
         await _gate.WaitAsync(CancellationToken.None);
-        try { QueuePostSessionEndWebhookForCanceledSuspendInsideGate(pendingSuspendContext, snapshot, eventName, _sessionRegistry.ActiveSessionCount); }
+        try { QueuePostSessionEndWebhookForCanceledSuspendInsideGate(suspendOperation, _sessionRegistry.ActiveSessionCount); }
         finally { _gate.Release(); }
     }
 
-    private void QueuePostSessionEndWebhookForCanceledSuspendInsideGate(PendingSuspendContext pendingSuspendContext, LidGuardSessionSnapshot snapshot, string eventName, int activeSessionCount)
+    private void QueuePostSessionEndWebhookForCanceledSuspendInsideGate(SuspendOperation suspendOperation, int activeSessionCount)
     {
+        var pendingSuspendContext = suspendOperation.Context;
         if (pendingSuspendContext.SuppressWebhooks) return;
         if (!pendingSuspendContext.IsProviderSessionEnd) return;
 
+        var snapshot = suspendOperation.Snapshot;
         var stopRequest = new LidGuardSessionStopRequest
         {
             Provider = snapshot.Provider,
@@ -1622,7 +1657,7 @@ internal sealed class LidGuardRuntimeCoordinator
             SessionEndReason = pendingSuspendContext.SessionEndReason,
             LastAssistantMessage = pendingSuspendContext.LastAssistantMessage
         };
-        QueuePostSessionEndWebhookInsideGate(stopRequest, snapshot, eventName, pendingSuspendContext.CommandName, activeSessionCount, pendingSuspendContext.ProviderSessionEndedAt ?? DateTimeOffset.UtcNow);
+        QueuePostSessionEndWebhookInsideGate(stopRequest, snapshot, suspendOperation.EventName, pendingSuspendContext.CommandName, activeSessionCount, pendingSuspendContext.ProviderSessionEndedAt ?? DateTimeOffset.UtcNow);
     }
 
     private void QueuePostSessionEndWebhookIfRequired(LidGuardSessionStopRequest request, LidGuardSessionSnapshot snapshot, string eventName, string commandName, int activeSessionCount)
@@ -1638,7 +1673,9 @@ internal sealed class LidGuardRuntimeCoordinator
 
         var postSessionEndWebhookUrl = _settings.PostSessionEndWebhookUrl;
         var userInterfaceCulture = LidGuardCulture.ResolveEffectiveCultureName(_settings);
-        var webhookRequest = CreateSessionEndWebhookRequest(LidGuardWebhookEventTypes.PostSessionEnd, LidGuardWebhookReasons.SessionEnded, snapshot, string.IsNullOrWhiteSpace(request.SessionEndReason) ? commandName : request.SessionEndReason, activeSessionCount, endedAtUtc, userInterfaceCulture, lastAssistantMessage: request.LastAssistantMessage);
+        var endReason = string.IsNullOrWhiteSpace(request.SessionEndReason) ? commandName : request.SessionEndReason;
+        var sessionEndWebhookDetails = new SessionEndWebhookDetails(snapshot, endReason, activeSessionCount, endedAtUtc, request.LastAssistantMessage);
+        var webhookRequest = CreateSessionEndWebhookRequest(LidGuardWebhookEventTypes.PostSessionEnd, LidGuardWebhookReasons.SessionEnded, sessionEndWebhookDetails, userInterfaceCulture);
 
         _pendingPostSessionEndWebhookCount++;
         _ = SendPostSessionEndWebhookAsync(postSessionEndWebhookUrl, webhookRequest, request, snapshot, eventName, commandName, activeSessionCount);
@@ -1762,7 +1799,8 @@ internal sealed class LidGuardRuntimeCoordinator
 
         var emergencyHibernationTemperatureDescription = DescribeEmergencyHibernationTemperature(observedTemperatureCelsius, emergencyHibernationTemperatureCelsius, emergencyHibernationTemperatureMode);
         var hibernationResult = _systemSuspendService.Suspend(SystemSuspendMode.Hibernate);
-        AppendEmergencyHibernationSuspendHistory(suspendHistoryEntryCount, activeSessionCount, observedTemperatureCelsius, emergencyHibernationTemperatureCelsius, emergencyHibernationTemperatureMode, SystemSuspendMode.Hibernate, hibernationResult, $"Requested Emergency Hibernation because system temperature reached {emergencyHibernationTemperatureDescription}.", "emergency-hibernation-requested", "emergency-hibernation-failed");
+        var thermalContext = new EmergencyHibernationThermalThresholdReachedContext(observedTemperatureCelsius, emergencyHibernationTemperatureCelsius, emergencyHibernationTemperatureMode);
+        AppendEmergencyHibernationSuspendHistory(suspendHistoryEntryCount, activeSessionCount, thermalContext, SystemSuspendMode.Hibernate, hibernationResult, $"Requested Emergency Hibernation because system temperature reached {emergencyHibernationTemperatureDescription}.", "emergency-hibernation");
         if (hibernationResult.Succeeded)
         {
             await _gate.WaitAsync(CancellationToken.None);
@@ -1787,7 +1825,7 @@ internal sealed class LidGuardRuntimeCoordinator
         finally { _gate.Release(); }
 
         var sleepFallbackResult = _systemSuspendService.Suspend(SystemSuspendMode.Sleep);
-        AppendEmergencyHibernationSuspendHistory(suspendHistoryEntryCount, activeSessionCount, observedTemperatureCelsius, emergencyHibernationTemperatureCelsius, emergencyHibernationTemperatureMode, SystemSuspendMode.Sleep, sleepFallbackResult, $"Requested Sleep fallback after Emergency Hibernation failed because system temperature reached {emergencyHibernationTemperatureDescription}.", "emergency-hibernation-sleep-fallback-requested", "emergency-hibernation-sleep-fallback-failed");
+        AppendEmergencyHibernationSuspendHistory(suspendHistoryEntryCount, activeSessionCount, thermalContext, SystemSuspendMode.Sleep, sleepFallbackResult, $"Requested Sleep fallback after Emergency Hibernation failed because system temperature reached {emergencyHibernationTemperatureDescription}.", "emergency-hibernation-sleep-fallback");
         if (sleepFallbackResult.Succeeded)
         {
             await _gate.WaitAsync(CancellationToken.None);
@@ -1805,10 +1843,10 @@ internal sealed class LidGuardRuntimeCoordinator
         finally { _gate.Release(); }
     }
 
-    private static void AppendEmergencyHibernationSuspendHistory(int? suspendHistoryEntryCount, int activeSessionCount, int observedTemperatureCelsius, int emergencyHibernationTemperatureCelsius, EmergencyHibernationTemperatureMode emergencyHibernationTemperatureMode, SystemSuspendMode suspendMode, LidGuardOperationResult suspendResult, string successMessage, string successEventName, string failureEventName)
+    private static void AppendEmergencyHibernationSuspendHistory(int? suspendHistoryEntryCount, int activeSessionCount, EmergencyHibernationThermalThresholdReachedContext thermalContext, SystemSuspendMode suspendMode, LidGuardOperationResult suspendResult, string successMessage, string eventNamePrefix)
     {
         var message = suspendResult.Succeeded ? CreateSuspendHistorySuccessMessage(suspendResult, successMessage) : CreateResultMessage(suspendResult);
-        var eventName = suspendResult.Succeeded ? successEventName : failureEventName;
+        var eventName = suspendResult.Succeeded ? $"{eventNamePrefix}-requested" : $"{eventNamePrefix}-failed";
         var suspendHistoryEntry = new SuspendHistoryEntry
         {
             RecordedAt = DateTimeOffset.UtcNow,
@@ -1819,9 +1857,9 @@ internal sealed class LidGuardRuntimeCoordinator
             EventName = eventName,
             CommandName = "emergency-hibernation-monitor",
             ActiveSessionCount = activeSessionCount,
-            ObservedTemperatureCelsius = observedTemperatureCelsius,
-            EmergencyHibernationTemperatureCelsius = emergencyHibernationTemperatureCelsius,
-            EmergencyHibernationTemperatureMode = emergencyHibernationTemperatureMode
+            ObservedTemperatureCelsius = thermalContext.ObservedTemperatureCelsius,
+            EmergencyHibernationTemperatureCelsius = thermalContext.ThresholdTemperatureCelsius,
+            EmergencyHibernationTemperatureMode = thermalContext.ObservedTemperatureMode
         };
         SuspendHistoryLogStore.Append(suspendHistoryEntry, suspendHistoryEntryCount);
     }
@@ -1829,7 +1867,16 @@ internal sealed class LidGuardRuntimeCoordinator
     private EmergencyHibernationThermalMonitorState CreateEmergencyHibernationThermalMonitorState()
     {
         var closedLidPolicyApplicability = EvaluateClosedLidPolicyApplicability("Emergency Hibernation");
-        return new EmergencyHibernationThermalMonitorState(_protectionCoordinator.IsApplied, _settings.EmergencyHibernationOnHighTemperature, closedLidPolicyApplicability.IsApplicable, closedLidPolicyApplicability.LidSwitchState, closedLidPolicyApplicability.VisibleDisplayMonitorCount, _settings.EmergencyHibernationTemperatureMode, LidGuardSettings.ClampEmergencyHibernationTemperatureCelsius(_settings.EmergencyHibernationTemperatureCelsius));
+        return new EmergencyHibernationThermalMonitorState
+        {
+            ProtectionApplied = _protectionCoordinator.IsApplied,
+            EmergencyHibernationOnHighTemperature = _settings.EmergencyHibernationOnHighTemperature,
+            ClosedLidPolicyActive = closedLidPolicyApplicability.IsApplicable,
+            LidSwitchState = closedLidPolicyApplicability.LidSwitchState,
+            VisibleDisplayMonitorCount = closedLidPolicyApplicability.VisibleDisplayMonitorCount,
+            TemperatureMode = _settings.EmergencyHibernationTemperatureMode,
+            EmergencyHibernationTemperatureCelsius = LidGuardSettings.ClampEmergencyHibernationTemperatureCelsius(_settings.EmergencyHibernationTemperatureCelsius)
+        };
     }
 
     private bool TryValidateEmergencyHibernationStateInsideGate(int observedTemperatureCelsius, out int emergencyHibernationTemperatureCelsius, out EmergencyHibernationTemperatureMode emergencyHibernationTemperatureMode, out string message)
@@ -1867,11 +1914,31 @@ internal sealed class LidGuardRuntimeCoordinator
         return true;
     }
 
-    private LidGuardPipeResponse CreateSuccessResponse(string message, string messageCode = "", string[] messageArguments = null, bool suspendScheduled = false, SystemSuspendMode suspendMode = SystemSuspendMode.Sleep, int suspendDelaySeconds = 0, string suspendReasonCode = "", bool stopContinuationRequested = false, string stopContinuationPrompt = "", string stopFollowUpStatus = "")
+    private LidGuardPipeResponse CreateSuccessResponse(string message, string messageCode = "", string[] messageArguments = null) => CreateSuccessResponse(new LidGuardPipeResponseMessage(message, messageCode, messageArguments));
+
+    private LidGuardPipeResponse CreateSuccessResponse(LidGuardPipeResponseMessage message, SuspendSchedule suspendSchedule = null, StopFollowUpOutcome stopFollowUpOutcome = null)
     {
         var snapshots = _sessionRegistry.GetSnapshots();
         var currentLidAndDisplayState = GetCurrentLidAndDisplayState();
-        return LidGuardPipeResponse.Success(message, snapshots.Count, CreateSessionStatuses(snapshots), _settings, currentLidAndDisplayState.LidSwitchState, currentLidAndDisplayState.VisibleDisplayMonitorCount, messageCode, messageArguments, suspendScheduled, suspendMode, suspendDelaySeconds, suspendReasonCode, stopContinuationRequested, stopContinuationPrompt, string.IsNullOrWhiteSpace(stopFollowUpStatus) ? _pendingStopFollowUpStatus : stopFollowUpStatus);
+        return new LidGuardPipeResponse
+        {
+            Succeeded = true,
+            Message = message.Text,
+            MessageCode = message.Code ?? string.Empty,
+            MessageArguments = message.Arguments ?? [],
+            ActiveSessionCount = snapshots.Count,
+            Sessions = CreateSessionStatuses(snapshots),
+            Settings = _settings,
+            LidSwitchState = currentLidAndDisplayState.LidSwitchState,
+            VisibleDisplayMonitorCount = currentLidAndDisplayState.VisibleDisplayMonitorCount,
+            SuspendScheduled = suspendSchedule is not null,
+            SuspendMode = suspendSchedule?.SuspendMode ?? SystemSuspendMode.Sleep,
+            SuspendDelaySeconds = suspendSchedule?.DelaySeconds ?? 0,
+            SuspendReasonCode = suspendSchedule?.ReasonCode ?? string.Empty,
+            StopContinuationRequested = stopFollowUpOutcome?.IsContinuationRequested ?? false,
+            StopContinuationPrompt = stopFollowUpOutcome?.ContinuationPrompt ?? string.Empty,
+            StopFollowUpStatus = string.IsNullOrWhiteSpace(stopFollowUpOutcome?.Status) ? _pendingStopFollowUpStatus : stopFollowUpOutcome.Status
+        };
     }
 
     private LidGuardPipeResponse CreateFailureResponse(LidGuardOperationResult result)
@@ -2001,7 +2068,7 @@ internal sealed class LidGuardRuntimeCoordinator
             ProviderName = snapshot.ProviderName,
             SuppressWebhooks = true
         };
-        var stopResponse = StopInsideGate(stopRequest, successMessage, null, out _, eventName, commandName, successMessageCode, [sessionKey]);
+        var stopResponse = StopInsideGate(stopRequest, new LidGuardPipeResponseMessage(successMessage, successMessageCode, [sessionKey]), null, out _, eventName, commandName);
         var removedSessionCount = stopResponse.Succeeded && !stopResponse.Message.Contains("already stopped", StringComparison.Ordinal) ? 1 : 0;
         return new CleanupResult(stopResponse, removedSessionCount);
     }
@@ -2146,9 +2213,10 @@ internal sealed class LidGuardRuntimeCoordinator
             SessionIdentifier = transcriptStopDetectedContext.SessionKey.SessionIdentifier,
             ProviderName = transcriptStopDetectedContext.SessionKey.ProviderName
         };
+        var successMessage = new LidGuardPipeResponseMessage($"Stopped {transcriptStopDetectedContext.SessionKey} because {transcriptStopDetectedContext.StopReasonDescription}.");
 
         await _gate.WaitAsync(CancellationToken.None);
-        try { StopInsideGate(request, $"Stopped {transcriptStopDetectedContext.SessionKey} because {transcriptStopDetectedContext.StopReasonDescription}.", null, out _, transcriptStopDetectedContext.StopCommandName, transcriptStopDetectedContext.StopCommandName); }
+        try { StopInsideGate(request, successMessage, null, out _, transcriptStopDetectedContext.StopCommandName, transcriptStopDetectedContext.StopCommandName); }
         finally { _gate.Release(); }
     }
 
@@ -2254,15 +2322,35 @@ internal sealed class LidGuardRuntimeCoordinator
         catch (InvalidOperationException) { return false; }
     }
 
-    private static PendingSuspendContext CreatePendingSuspendContext(LidGuardPipeRequest request, LidGuardSessionSnapshot snapshot)
-        => new(request.Provider, AgentProviderDisplay.NormalizeProviderName(request.Provider, request.ProviderName), request.SessionIdentifier, snapshot.WorkingDirectory, request.Command, request.SessionStateReason, false, false, string.Empty, null, string.Empty, false, false);
+    private static PendingSuspendContext CreatePendingSuspendContext(LidGuardPipeRequest request, LidGuardSessionSnapshot snapshot) => new()
+    {
+        Provider = request.Provider,
+        ProviderName = AgentProviderDisplay.NormalizeProviderName(request.Provider, request.ProviderName),
+        SessionIdentifier = request.SessionIdentifier,
+        WorkingDirectory = snapshot.WorkingDirectory,
+        CommandName = request.Command,
+        SessionStateReason = request.SessionStateReason
+    };
 
-    private static PendingSuspendContext CreatePendingSuspendContext(LidGuardSessionStopRequest request, LidGuardPipeRequest runtimeRequest, LidGuardSessionSnapshot snapshot, string commandName)
-        => new(request.Provider, AgentProviderDisplay.NormalizeProviderName(request.Provider, request.ProviderName), request.SessionIdentifier, snapshot.WorkingDirectory, commandName, string.Empty, request.IsProviderSessionEnd, request.SuppressWebhooks, request.SessionEndReason, request.IsProviderSessionEnd ? DateTimeOffset.UtcNow : null, runtimeRequest?.LastAssistantMessage ?? request.LastAssistantMessage ?? string.Empty, runtimeRequest?.CanReturnStopContinuation ?? false, runtimeRequest?.StopHookAlreadyActive ?? false);
+    private static PendingSuspendContext CreatePendingSuspendContext(LidGuardSessionStopRequest request, LidGuardPipeRequest runtimeRequest, LidGuardSessionSnapshot snapshot, string commandName) => new()
+    {
+        Provider = request.Provider,
+        ProviderName = AgentProviderDisplay.NormalizeProviderName(request.Provider, request.ProviderName),
+        SessionIdentifier = request.SessionIdentifier,
+        WorkingDirectory = snapshot.WorkingDirectory,
+        CommandName = commandName,
+        IsProviderSessionEnd = request.IsProviderSessionEnd,
+        SuppressWebhooks = request.SuppressWebhooks,
+        SessionEndReason = request.SessionEndReason,
+        ProviderSessionEndedAt = request.IsProviderSessionEnd ? DateTimeOffset.UtcNow : null,
+        LastAssistantMessage = runtimeRequest?.LastAssistantMessage ?? request.LastAssistantMessage ?? string.Empty,
+        CanReturnStopContinuation = runtimeRequest?.CanReturnStopContinuation ?? false,
+        StopHookAlreadyActive = runtimeRequest?.StopHookAlreadyActive ?? false
+    };
 
     private readonly record struct CleanupResult(LidGuardPipeResponse Response, int RemovedSessionCount);
 
-    private sealed record StopFollowUpAwaitContext(PendingSuspendContext PendingSuspendContext, LidGuardSessionSnapshot Snapshot, string EventName, LidGuardPipeResponse ScheduledResponse, int ActiveSessionCount, string FollowUpWebhookUrl, int ReplyWaitSeconds, CancellationTokenSource PendingSuspendCancellationTokenSource, TaskCompletionSource<bool> FollowUpStartReadySource, TaskCompletionSource FollowUpCompletedSource);
+    private sealed record SessionEndWebhookDetails(LidGuardSessionSnapshot Snapshot, string EndReason, int ActiveSessionCount, DateTimeOffset EndedAtUtc, string LastAssistantMessage);
 
     private readonly record struct ClosedLidPolicyApplicability(bool IsApplicable, LidSwitchState LidSwitchState, int VisibleDisplayMonitorCount, string Message);
 

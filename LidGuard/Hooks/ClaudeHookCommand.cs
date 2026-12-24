@@ -107,10 +107,10 @@ internal static class ClaudeHookCommand
                 if (ClaudeHookWorkTracker.TryCreatePendingWorkReason(hookInput, GetSessionIdentifier(hookInput), out var pendingProviderWorkReason))
                 {
                     ClaudeHookWorkTracker.RecordDeferredStop(GetSessionIdentifier(hookInput), isProviderSessionEnd, CreateSessionEndReason(hookEventName, hookInput, string.Empty), pendingProviderWorkReason);
-                    return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, hasPendingProviderWork: true, pendingProviderWorkReason: pendingProviderWorkReason, timing: timing);
+                    return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, timing, new HookRuntimeRequestOptions { HasPendingProviderWork = true, PendingProviderWorkReason = pendingProviderWorkReason });
                 }
 
-                return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, isProviderSessionEnd, timing: timing);
+                return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, timing, new HookRuntimeRequestOptions { IsProviderSessionEnd = isProviderSessionEnd });
             }
 
             return 0;
@@ -119,7 +119,7 @@ internal static class ClaudeHookCommand
         protected override void AppendMessage(string message) => ClaudeHookEventLog.AppendMessage(message);
 
         protected override void AppendRuntimeResult(string hookEventName, ClaudeHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
-            ClaudeHookEventLog.AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
+            ClaudeHookEventLog.AppendRuntimeResult(hookInput, commandName, response, details);
 
         protected override void ClearSessionState(ClaudeHookInput hookInput) => ClaudeHookWorkTracker.ClearSessionState(GetSessionIdentifier(hookInput));
 

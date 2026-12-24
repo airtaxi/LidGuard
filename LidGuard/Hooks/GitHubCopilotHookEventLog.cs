@@ -1,3 +1,5 @@
+using LidGuard.Ipc;
+
 namespace LidGuard.Hooks;
 
 public static class GitHubCopilotHookEventLog
@@ -16,11 +18,11 @@ public static class GitHubCopilotHookEventLog
         return s_eventLog.AppendReceived(configuredHookEventName, hookInput, details, IsUserPromptSubmittedEvent(configuredHookEventName));
     }
 
-    public static TimeSpan AppendRuntimeResult(string configuredHookEventName, GitHubCopilotHookInput hookInput, string commandName, bool succeeded, bool runtimeUnavailable, int activeSessionCount, string message, string timingDetails = "")
+    internal static TimeSpan AppendRuntimeResult(string configuredHookEventName, GitHubCopilotHookInput hookInput, string commandName, LidGuardPipeResponse response, string timingDetails = "")
     {
         ArgumentNullException.ThrowIfNull(hookInput);
 
-        return s_eventLog.AppendRuntimeResult(configuredHookEventName, hookInput, commandName, succeeded, runtimeUnavailable, activeSessionCount, message, timingDetails: timingDetails);
+        return s_eventLog.AppendRuntimeResult(configuredHookEventName, hookInput, commandName, response, timingDetails);
     }
 
     public static string GetDefaultLogFilePath() => s_eventLog.GetDefaultLogFilePath();

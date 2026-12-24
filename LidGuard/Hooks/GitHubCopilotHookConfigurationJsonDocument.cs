@@ -272,59 +272,49 @@ public static class GitHubCopilotHookConfigurationJsonDocument
                 return false;
             }
 
-            if (!TryUpsertManagedHook(hooksObject, hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher, out message)) return false;
+            var managedHookDefinition = new ManagedHookDefinition(hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher);
+            if (!TryUpsertManagedHook(hooksObject, managedHookDefinition, out message)) return false;
         }
 
         updatedContent = configurationRootObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine;
         return true;
     }
 
-    public static bool TryRemoveManagedHooks(string content, out string updatedContent, out bool changed, out string message)
+    public static ManagedHookContentUpdate RemoveManagedHooks(string content)
     {
-        updatedContent = content;
-        changed = false;
-        if (!TryParseConfigurationRoot(content, out var configurationRootObject, out message)) return false;
-        if (!configurationRootObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return true;
-        if (hooksNode is not JsonObject hooksObject)
-        {
-            message = "GitHub Copilot hooks setting must be a JSON object.";
-            return false;
-        }
+        if (!TryParseConfigurationRoot(content, out var configurationRootObject, out var message)) return ManagedHookContentUpdate.Failure(message);
+        if (!configurationRootObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return ManagedHookContentUpdate.Success(content, false);
+        if (hooksNode is not JsonObject hooksObject) return ManagedHookContentUpdate.Failure("GitHub Copilot hooks setting must be a JSON object.");
 
+        var changed = false;
         foreach (var hookDefinition in s_requiredHookDefinitions) changed |= RemoveManagedHook(hooksObject, hookDefinition.HookEventName);
 
-        if (!changed) return true;
+        if (!changed) return ManagedHookContentUpdate.Success(content, false);
         if (hooksObject.Count == 0) configurationRootObject.Remove(HooksPropertyName);
 
-        updatedContent = configurationRootObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine;
-        return true;
+        return ManagedHookContentUpdate.Success(configurationRootObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine, true);
     }
 
-    public static bool TryRefreshManagedHookStatusMessages(string content, out string updatedContent, out bool changed, out string message) => TryRefreshManagedHooks(content, new Dictionary<string, string>(StringComparer.Ordinal), string.Empty, refreshCommand: false, out updatedContent, out changed, out message);
+    public static ManagedHookContentUpdate RefreshManagedHookStatusMessages(string content) => RefreshManagedHooks(content, new Dictionary<string, string>(StringComparer.Ordinal), string.Empty, refreshCommand: false);
 
-    public static bool TryRefreshManagedHooks(string content, IReadOnlyDictionary<string, string> hookCommandsByEvent, string hookShellName, bool refreshCommand, out string updatedContent, out bool changed, out string message)
+    public static ManagedHookContentUpdate RefreshManagedHooks(string content, IReadOnlyDictionary<string, string> hookCommandsByEvent, string hookShellName, bool refreshCommand)
     {
-        updatedContent = content;
-        changed = false;
-        if (!TryParseConfigurationRoot(content, out var configurationRootObject, out message)) return false;
-        if (!configurationRootObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return true;
-        if (hooksNode is not JsonObject hooksObject)
-        {
-            message = "GitHub Copilot hooks setting must be a JSON object.";
-            return false;
-        }
+        if (!TryParseConfigurationRoot(content, out var configurationRootObject, out var message)) return ManagedHookContentUpdate.Failure(message);
+        if (!configurationRootObject.TryGetPropertyValue(HooksPropertyName, out var hooksNode) || hooksNode is null) return ManagedHookContentUpdate.Success(content, false);
+        if (hooksNode is not JsonObject hooksObject) return ManagedHookContentUpdate.Failure("GitHub Copilot hooks setting must be a JSON object.");
 
+        var changed = false;
         foreach (var hookDefinition in s_requiredHookDefinitions)
         {
-            if (!TryRefreshManagedHook(hooksObject, hookDefinition.HookEventName, hookCommandsByEvent, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher, refreshCommand, out var hookChanged, out message)) return false;
+            var managedHookDefinition = new ManagedHookDefinition(hookDefinition.HookEventName, hookCommandsByEvent.GetValueOrDefault(hookDefinition.HookEventName), hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher);
+            if (!TryRefreshManagedHook(hooksObject, managedHookDefinition, refreshCommand, out var hookChanged, out message)) return ManagedHookContentUpdate.Failure(message);
 
             changed |= hookChanged;
         }
 
-        if (!changed) return true;
+        if (!changed) return ManagedHookContentUpdate.Success(content, false);
 
-        updatedContent = configurationRootObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine;
-        return true;
+        return ManagedHookContentUpdate.Success(configurationRootObject.ToJsonString(s_jsonSerializerOptions) + Environment.NewLine, true);
     }
 
     private static JsonObject CreateHooksObject(IReadOnlyDictionary<string, string> hookCommandsByEvent, string hookShellName)
@@ -334,23 +324,24 @@ public static class GitHubCopilotHookConfigurationJsonDocument
         {
             if (!hookCommandsByEvent.TryGetValue(hookDefinition.HookEventName, out var hookCommand)) throw new InvalidOperationException($"Missing hook command for '{hookDefinition.HookEventName}'.");
 
-            hooksObject[hookDefinition.HookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookDefinition(hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher));
+            var managedHookDefinition = new ManagedHookDefinition(hookDefinition.HookEventName, hookCommand, hookShellName, hookDefinition.GetStatusMessage(), hookDefinition.Matcher);
+            hooksObject[hookDefinition.HookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookDefinitionObject(managedHookDefinition));
         }
 
         return hooksObject;
     }
 
-    private static JsonObject CreateManagedHookDefinition(string hookCommand, string hookShellName, string statusMessage, string matcher)
+    private static JsonObject CreateManagedHookDefinitionObject(ManagedHookDefinition managedHookDefinition)
     {
         var hookDefinitionObject = new JsonObject
         {
             ["type"] = CommandHookTypeName,
-            [hookShellName] = hookCommand,
+            [managedHookDefinition.ShellName] = managedHookDefinition.Command,
             ["timeoutSec"] = GetExpectedTimeoutSeconds(),
-            ["statusMessage"] = statusMessage
+            ["statusMessage"] = managedHookDefinition.StatusMessage
         };
 
-        if (!string.IsNullOrWhiteSpace(matcher)) hookDefinitionObject["matcher"] = matcher;
+        if (!string.IsNullOrWhiteSpace(managedHookDefinition.Matcher)) hookDefinitionObject["matcher"] = managedHookDefinition.Matcher;
         return hookDefinitionObject;
     }
 
@@ -387,9 +378,6 @@ public static class GitHubCopilotHookConfigurationJsonDocument
     private static int GetExpectedTimeoutSeconds() => ManagedHookTimeoutConfiguration.GetInstalledHookTimeoutSeconds();
 
     private static bool RemoveManagedHook(JsonObject hooksObject, string hookEventName) => JsonHookConfigurationDocument.RemoveFlatManagedCommandHooks(hooksObject, hookEventName, GetSupportedEventNames(hookEventName), GetCommandString, IsLidGuardGitHubCopilotHookCommand);
-
-    private static bool TryRefreshManagedHookStatusMessage(JsonObject hooksObject, string hookEventName, string statusMessage, out bool changed, out string message)
-        => JsonHookConfigurationDocument.TryRefreshFlatManagedHookStatusMessage(hooksObject, hookEventName, GetSupportedEventNames(hookEventName), statusMessage, "GitHub Copilot", GetCommandString, IsLidGuardGitHubCopilotHookCommand, out changed, out message);
 
     private static bool TryHasExpectedHookTimeouts(JsonObject hooksObject, out string message)
     {
@@ -428,8 +416,10 @@ public static class GitHubCopilotHookConfigurationJsonDocument
         return false;
     }
 
-    private static bool TryRefreshManagedHook(JsonObject hooksObject, string hookEventName, IReadOnlyDictionary<string, string> hookCommandsByEvent, string hookShellName, string statusMessage, string matcher, bool refreshCommand, out bool changed, out string message)
+    private static bool TryRefreshManagedHook(JsonObject hooksObject, ManagedHookDefinition managedHookDefinition, bool refreshCommand, out bool changed, out string message)
     {
+        var hookEventName = managedHookDefinition.HookEventName;
+        var statusMessage = managedHookDefinition.StatusMessage;
         changed = false;
         message = string.Empty;
         foreach (var supportedHookEventName in GetSupportedEventNames(hookEventName))
@@ -452,17 +442,17 @@ public static class GitHubCopilotHookConfigurationJsonDocument
                 if (!IsLidGuardGitHubCopilotHookCommand(GetCommandString(hookDefinitionObject), hookEventName)) continue;
                 if (refreshCommand)
                 {
-                    if (!hookCommandsByEvent.TryGetValue(hookEventName, out var expectedHookCommand))
+                    if (managedHookDefinition.Command is null)
                     {
                         message = $"Missing hook command for '{hookEventName}'.";
                         return false;
                     }
 
                     var actualMatcher = JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "matcher");
-                    var expectedMatcher = matcher ?? string.Empty;
-                    if (!HasExpectedHookCommand(hookDefinitionObject, expectedHookCommand, hookShellName) || !HasExpectedTimeoutValue(hookDefinitionObject, GetExpectedTimeoutSeconds()) || !JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "statusMessage").Equals(statusMessage, StringComparison.Ordinal) || !actualMatcher.Equals(expectedMatcher, StringComparison.Ordinal))
+                    var expectedMatcher = managedHookDefinition.Matcher ?? string.Empty;
+                    if (!HasExpectedHookCommand(hookDefinitionObject, managedHookDefinition.Command, managedHookDefinition.ShellName) || !HasExpectedTimeoutValue(hookDefinitionObject, GetExpectedTimeoutSeconds()) || !JsonHookConfigurationDocument.GetStringProperty(hookDefinitionObject, "statusMessage").Equals(statusMessage, StringComparison.Ordinal) || !actualMatcher.Equals(expectedMatcher, StringComparison.Ordinal))
                     {
-                        ReplaceManagedHookDefinition(hookDefinitionObject, expectedHookCommand, hookShellName, statusMessage, matcher);
+                        ReplaceManagedHookDefinition(hookDefinitionObject, managedHookDefinition);
                         changed = true;
                     }
 
@@ -490,18 +480,29 @@ public static class GitHubCopilotHookConfigurationJsonDocument
 
     private static bool HasSufficientTimeoutValue(JsonObject hookDefinitionObject, int expectedTimeoutSeconds) => hookDefinitionObject["timeoutSec"] is JsonValue timeoutValue && timeoutValue.TryGetValue<int>(out var timeoutSeconds) && timeoutSeconds >= expectedTimeoutSeconds;
 
-    private static void ReplaceManagedHookDefinition(JsonObject hookDefinitionObject, string hookCommand, string hookShellName, string statusMessage, string matcher)
+    private static void ReplaceManagedHookDefinition(JsonObject hookDefinitionObject, ManagedHookDefinition managedHookDefinition)
     {
         hookDefinitionObject.Clear();
         hookDefinitionObject["type"] = CommandHookTypeName;
-        hookDefinitionObject[hookShellName] = hookCommand;
+        hookDefinitionObject[managedHookDefinition.ShellName] = managedHookDefinition.Command;
         hookDefinitionObject["timeoutSec"] = GetExpectedTimeoutSeconds();
-        hookDefinitionObject["statusMessage"] = statusMessage;
-        if (!string.IsNullOrWhiteSpace(matcher)) hookDefinitionObject["matcher"] = matcher;
+        hookDefinitionObject["statusMessage"] = managedHookDefinition.StatusMessage;
+        if (!string.IsNullOrWhiteSpace(managedHookDefinition.Matcher)) hookDefinitionObject["matcher"] = managedHookDefinition.Matcher;
     }
 
     private static bool TryInspectHookEvent(JsonObject hooksObject, string hookEventName, string expectedHookCommand, string expectedMatcher, string expectedHookShellName, out JsonHookEventInspection hookEventInspection, out string message)
-        => JsonHookConfigurationDocument.TryInspectFlatCommandHookEvent(hooksObject, hookEventName, GetSupportedEventNames(hookEventName), expectedHookCommand, expectedMatcher, "GitHub Copilot", GetCommandString, IsLidGuardGitHubCopilotHookCommand, (hookDefinitionObject, expectedCommand) => HasExpectedHookCommand(hookDefinitionObject, expectedCommand, expectedHookShellName), out hookEventInspection, out message);
+    {
+        var criteria = new JsonHookInspectionCriteria
+        {
+            ProviderDisplayName = "GitHub Copilot",
+            HookEventName = hookEventName,
+            SupportedHookEventNames = GetSupportedEventNames(hookEventName),
+            ExpectedMatcher = expectedMatcher,
+            IsManagedHookDefinition = hookDefinitionObject => IsLidGuardGitHubCopilotHookCommand(GetCommandString(hookDefinitionObject), hookEventName),
+            HasExpectedCommand = hookDefinitionObject => HasExpectedHookCommand(hookDefinitionObject, expectedHookCommand, expectedHookShellName)
+        };
+        return JsonHookConfigurationDocument.TryInspectFlatCommandHookEvent(hooksObject, criteria, out hookEventInspection, out message);
+    }
 
     private static bool TryParseConfigurationRoot(string content, out JsonObject configurationRootObject, out string message)
     {
@@ -534,8 +535,9 @@ public static class GitHubCopilotHookConfigurationJsonDocument
         }
     }
 
-    private static bool TryUpsertManagedHook(JsonObject hooksObject, string hookEventName, string hookCommand, string hookShellName, string statusMessage, string matcher, out string message)
+    private static bool TryUpsertManagedHook(JsonObject hooksObject, ManagedHookDefinition managedHookDefinition, out string message)
     {
+        var hookEventName = managedHookDefinition.HookEventName;
         message = string.Empty;
         foreach (var compatibleHookEventName in GetSupportedEventNames(hookEventName))
         {
@@ -556,15 +558,15 @@ public static class GitHubCopilotHookConfigurationJsonDocument
 
                 if (!IsLidGuardGitHubCopilotHookCommand(GetCommandString(hookDefinitionObject), hookEventName)) continue;
 
-                ReplaceManagedHookDefinition(hookDefinitionObject, hookCommand, hookShellName, statusMessage, matcher);
+                ReplaceManagedHookDefinition(hookDefinitionObject, managedHookDefinition);
                 return true;
             }
 
-            JsonHookConfigurationDocument.AddJsonNode(hookDefinitions, CreateManagedHookDefinition(hookCommand, hookShellName, statusMessage, matcher));
+            JsonHookConfigurationDocument.AddJsonNode(hookDefinitions, CreateManagedHookDefinitionObject(managedHookDefinition));
             return true;
         }
 
-        hooksObject[hookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookDefinition(hookCommand, hookShellName, statusMessage, matcher));
+        hooksObject[hookEventName] = JsonHookConfigurationDocument.CreateJsonArrayWithSingleNode(CreateManagedHookDefinitionObject(managedHookDefinition));
         return true;
     }
 

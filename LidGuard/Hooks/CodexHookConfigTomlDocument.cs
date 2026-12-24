@@ -117,13 +117,17 @@ public static class CodexHookConfigTomlDocument
         return RemoveManagedBlockMarkerLines(updatedContent);
     }
 
-    public static bool TryRefreshManagedHookStatusMessages(string content, out string updatedContent, out bool changed, out string message) => TryRefreshManagedHookConfiguration(content, string.Empty, false, out updatedContent, out changed, out message);
-
-    public static bool TryRefreshManagedHookConfiguration(string content, string hookCommand, bool refreshCommand, out string updatedContent, out bool changed, out string message)
+    public static ManagedHookContentUpdate RemoveManagedHooks(string content)
     {
-        updatedContent = content;
-        changed = false;
-        message = string.Empty;
+        var updatedContent = RemoveManagedHookBlock(content);
+        return ManagedHookContentUpdate.Success(updatedContent, !string.Equals(content, updatedContent, StringComparison.Ordinal));
+    }
+
+    public static ManagedHookContentUpdate RefreshManagedHookStatusMessages(string content) => RefreshManagedHooks(content, string.Empty, false);
+
+    public static ManagedHookContentUpdate RefreshManagedHooks(string content, string hookCommand, bool refreshCommand)
+    {
+        var changed = false;
         var expectedTimeoutSeconds = GetExpectedTimeoutSeconds();
         var tomlCommandLiteral = refreshCommand ? ToTomlStringLiteral(hookCommand) : string.Empty;
 
@@ -142,11 +146,10 @@ public static class CodexHookConfigTomlDocument
             changed |= UpsertStatusMessageLine(lines, lineIndex + 1, hookBlockEndIndex, statusMessage);
         }
 
-        if (!changed) return true;
+        if (!changed) return ManagedHookContentUpdate.Success(content, false);
 
         var refreshedContent = JoinLines([.. lines]).TrimEnd();
-        updatedContent = string.IsNullOrWhiteSpace(refreshedContent) ? string.Empty : refreshedContent + Environment.NewLine;
-        return true;
+        return ManagedHookContentUpdate.Success(string.IsNullOrWhiteSpace(refreshedContent) ? string.Empty : refreshedContent + Environment.NewLine, true);
     }
 
     public static bool HasManagedHookBlock(string content)

@@ -27,7 +27,17 @@ public sealed class LidGuardRuntimePlatform : ILidGuardRuntimePlatform
 
         var lidActionService = new LidActionService();
         var lidStateSource = CreateLidStateSource();
-        var serviceSet = new LidGuardRuntimeServiceSet(new PowerRequestService(), new ProcessExitWatcher(), new LidActionPolicyController(lidActionService), new SystemSuspendService(), postStopSuspendSoundPlayerResult.Value, systemAudioVolumeControllerResult.Value, lidStateSource, new VisibleDisplayMonitorCountProvider());
+        var serviceSet = new LidGuardRuntimeServiceSet
+        {
+            PowerRequestService = new PowerRequestService(),
+            ProcessExitWatcher = new ProcessExitWatcher(),
+            LidActionPolicyController = new LidActionPolicyController(lidActionService),
+            SystemSuspendService = new SystemSuspendService(),
+            PostStopSuspendSoundPlayer = postStopSuspendSoundPlayerResult.Value,
+            SystemAudioVolumeController = systemAudioVolumeControllerResult.Value,
+            LidStateSource = lidStateSource,
+            VisibleDisplayMonitorCountProvider = new VisibleDisplayMonitorCountProvider()
+        };
 
         return LidGuardOperationResult<LidGuardRuntimeServiceSet>.Success(serviceSet);
     }

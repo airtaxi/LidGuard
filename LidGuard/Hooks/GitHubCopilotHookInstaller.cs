@@ -43,7 +43,7 @@ public sealed class GitHubCopilotHookInstaller : HookInstallerBase
         return GitHubCopilotHookConfigurationJsonDocument.TryInstallManagedHooks(originalContent, hookCommandsByEvent, out updatedContent, out message);
     }
 
-    protected override bool TryCreateRemovedContent(string originalContent, out string updatedContent, out bool changed, out string message) => GitHubCopilotHookConfigurationJsonDocument.TryRemoveManagedHooks(originalContent, out updatedContent, out changed, out message);
+    protected override ManagedHookContentUpdate CreateRemovedContent(string originalContent) => GitHubCopilotHookConfigurationJsonDocument.RemoveManagedHooks(originalContent);
 
     protected override HookInstallationInspection AddProviderSpecificInspectionDetails(HookInstallationRequest request, HookInstallationInspection inspection) => inspection.WithConflictingAgentStopHookSources(FindConflictingAgentStopHookSources(request));
 

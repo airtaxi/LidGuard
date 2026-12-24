@@ -170,14 +170,16 @@ internal static class WslHookManagementCommand
         }
 
         var originalContent = ReadRequiredConfigurationContent(context.DistroName, currentInspection.ConfigurationFilePath);
-        if (!TryCreateRemovedContent(provider, originalContent, out var updatedContent, out var changed, out message))
+        var contentUpdate = CreateRemovedContent(provider, originalContent);
+        if (!contentUpdate.Succeeded)
         {
             HookManagementCommand.WriteHookInspection(currentInspection);
-            HookManagementCommand.WriteHookManagementResult(string.Empty, false, currentInspection.Provider, message);
+            HookManagementCommand.WriteHookManagementResult(string.Empty, false, currentInspection.Provider, contentUpdate.Message);
             return 1;
         }
 
-        if (!changed)
+        var updatedContent = contentUpdate.UpdatedContent;
+        if (!contentUpdate.Changed)
         {
             HookManagementCommand.WriteHookInspection(currentInspection);
             HookManagementCommand.WriteHookManagementResult(string.Empty, false, currentInspection.Provider, CreateNoManagedHookFoundMessage(provider));
@@ -273,21 +275,14 @@ internal static class WslHookManagementCommand
         }
     }
 
-    private static bool TryCreateRemovedContent(AgentProvider provider, string originalContent, out string updatedContent, out bool changed, out string message)
+    private static ManagedHookContentUpdate CreateRemovedContent(AgentProvider provider, string originalContent) => provider switch
     {
-        updatedContent = originalContent;
-        changed = false;
-        message = string.Empty;
-
-        return provider switch
-        {
-            AgentProvider.Codex => TryCreateRemovedCodexContent(originalContent, out updatedContent, out changed, out message),
-            AgentProvider.Claude => ClaudeHookSettingsJsonDocument.TryRemoveManagedHooks(originalContent, out updatedContent, out changed, out message),
-            AgentProvider.GitHubCopilot => GitHubCopilotHookConfigurationJsonDocument.TryRemoveManagedHooks(originalContent, out updatedContent, out changed, out message),
-            AgentProvider.OpenCode => OpenCodeHookPluginDocument.TryRemoveManagedPlugin(originalContent, out updatedContent, out changed, out message),
-            _ => UnsupportedProvider(out updatedContent, out changed, out message)
-        };
-    }
+        AgentProvider.Codex => CodexHookConfigTomlDocument.RemoveManagedHooks(originalContent),
+        AgentProvider.Claude => ClaudeHookSettingsJsonDocument.RemoveManagedHooks(originalContent),
+        AgentProvider.GitHubCopilot => GitHubCopilotHookConfigurationJsonDocument.RemoveManagedHooks(originalContent),
+        AgentProvider.OpenCode => OpenCodeHookPluginDocument.RemoveManagedPlugin(originalContent),
+        _ => ManagedHookContentUpdate.Failure(LocalizationService.GetString("ManagementUnsupportedHookManagement"))
+    };
 
     private static bool TrySelectHookProviders(IReadOnlyDictionary<string, string> options, string prompt, bool rejectSharedConfigurationFile, string distroName, out IReadOnlyList<AgentProvider> providers, out string message)
     {
@@ -320,22 +315,6 @@ internal static class WslHookManagementCommand
     {
         WslCommandUtilities.TryReadTextFile(distroName, configurationFilePath, out var content, out _);
         return content;
-    }
-
-    private static bool TryCreateRemovedCodexContent(string originalContent, out string updatedContent, out bool changed, out string message)
-    {
-        updatedContent = CodexHookConfigTomlDocument.RemoveManagedHookBlock(originalContent);
-        changed = !string.Equals(originalContent, updatedContent, StringComparison.Ordinal);
-        message = string.Empty;
-        return true;
-    }
-
-    private static bool UnsupportedProvider(out string updatedContent, out bool changed, out string message)
-    {
-        updatedContent = string.Empty;
-        changed = false;
-        message = LocalizationService.GetString("ManagementUnsupportedHookManagement");
-        return false;
     }
 
     private static string CreateAlreadyInstalledMessage(AgentProvider provider) => $"{ManagedProviderSelection.GetProviderDisplayName(provider)} hook is already installed.";

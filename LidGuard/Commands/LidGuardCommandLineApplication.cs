@@ -253,7 +253,7 @@ internal static class LidGuardCommandLineApplication
 
         using var serviceSet = serviceSetResult.Value;
         var settings = CreateRuntimeSettings();
-        var runtimeCoordinator = new LidGuardRuntimeCoordinator(settings, serviceSet.PowerRequestService, serviceSet.ProcessExitWatcher, serviceSet.LidActionPolicyController, serviceSet.SystemSuspendService, serviceSet.PostStopSuspendSoundPlayer, serviceSet.SystemAudioVolumeController, serviceSet.LidStateSource, serviceSet.VisibleDisplayMonitorCountProvider, cancellationTokenSource.Cancel);
+        var runtimeCoordinator = new LidGuardRuntimeCoordinator(settings, serviceSet, cancellationTokenSource.Cancel);
 
         var pipeServer = new LidGuardPipeServer(runtimeCoordinator, cancellationTokenSource.Cancel);
 

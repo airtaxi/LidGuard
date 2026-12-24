@@ -14,21 +14,22 @@ internal static class OpenCodeMcpConfigurationDocument
         message = string.Empty;
         var configurationFileExists = File.Exists(configurationFilePath);
         ManagedProviderCliResolver.TryResolveProviderCliDisplayText(AgentProvider.OpenCode, out var hasProviderCli, out var providerCliDisplayText);
+        var missingServerInspection = CreateMissingServerInspection(configurationFilePath, configurationFileExists, hasProviderCli, providerCliDisplayText);
         if (!configurationFileExists)
         {
-            inspectionResult = CreateInspection(configurationFilePath, false, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), LocalizationService.GetFormattedString("ManagementConfigurationFileDoesNotExist", configurationFilePath));
+            inspectionResult = missingServerInspection with { Message = LocalizationService.GetFormattedString("ManagementConfigurationFileDoesNotExist", configurationFilePath) };
             return true;
         }
 
         if (!TryLoadConfigurationRoot(configurationFilePath, false, out var rootObject, out message))
         {
-            inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), message);
+            inspectionResult = missingServerInspection with { Message = message };
             return true;
         }
 
         if (!TryGetManagedServerObject(rootObject, out var serverObject))
         {
-            inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), LocalizationService.GetFormattedString("ManagementNoMcpServerNamedFound", McpConfigurationTomlUtilities.ManagedMcpServerName));
+            inspectionResult = missingServerInspection with { Message = LocalizationService.GetFormattedString("ManagementNoMcpServerNamedFound", McpConfigurationTomlUtilities.ManagedMcpServerName) };
             return true;
         }
 
@@ -37,7 +38,16 @@ internal static class OpenCodeMcpConfigurationDocument
         var serverType = GetServerType(serverObject);
         var matchesCurrentLidGuardExecutable = HookCommandUtilities.ExecutableReferencesMatch(serverCommand, expectedExecutableReference);
         var containsExpectedServerCommand = ContainsArgument(serverArguments, LidGuardMcpServerCommand.CommandName) && IsLocalServer(serverType) && IsServerEnabled(serverObject);
-        inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, true, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, serverCommand, DescribeArguments(serverArguments), ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, true, true, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, string.Empty), serverType);
+        inspectionResult = missingServerInspection with
+        {
+            HasNamedServerEntry = true,
+            MatchesCurrentLidGuardExecutable = matchesCurrentLidGuardExecutable,
+            ContainsExpectedServerCommand = containsExpectedServerCommand,
+            ServerType = serverType,
+            ServerCommand = serverCommand,
+            ServerArguments = DescribeArguments(serverArguments),
+            Message = ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, true, true, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, string.Empty)
+        };
         return true;
     }
 
@@ -88,27 +98,28 @@ internal static class OpenCodeMcpConfigurationDocument
         message = string.Empty;
         var configurationFileExists = WslCommandUtilities.FileExists(distroName, configurationFilePath);
         WslCommandUtilities.TryResolveProviderCliDisplayText(distroName, AgentProvider.OpenCode, out var hasProviderCli, out var providerCliDisplayText);
+        var missingServerInspection = CreateMissingServerInspection(configurationFilePath, configurationFileExists, hasProviderCli, providerCliDisplayText);
         if (!configurationFileExists)
         {
-            inspectionResult = CreateInspection(configurationFilePath, false, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), LocalizationService.GetFormattedString("ManagementConfigurationFileDoesNotExist", configurationFilePath));
+            inspectionResult = missingServerInspection with { Message = LocalizationService.GetFormattedString("ManagementConfigurationFileDoesNotExist", configurationFilePath) };
             return true;
         }
 
         if (!WslCommandUtilities.TryReadTextFile(distroName, configurationFilePath, out var configurationContent, out message))
         {
-            inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), message);
+            inspectionResult = missingServerInspection with { Message = message };
             return true;
         }
 
         if (!TryLoadConfigurationRootFromContent(configurationContent, out var rootObject, out message))
         {
-            inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), message);
+            inspectionResult = missingServerInspection with { Message = message };
             return true;
         }
 
         if (!TryGetManagedServerObject(rootObject, out var serverObject))
         {
-            inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, false, false, false, string.Empty, LocalizationService.GetString("TextDisplayNone"), LocalizationService.GetFormattedString("ManagementNoMcpServerNamedFound", McpConfigurationTomlUtilities.ManagedMcpServerName));
+            inspectionResult = missingServerInspection with { Message = LocalizationService.GetFormattedString("ManagementNoMcpServerNamedFound", McpConfigurationTomlUtilities.ManagedMcpServerName) };
             return true;
         }
 
@@ -117,7 +128,16 @@ internal static class OpenCodeMcpConfigurationDocument
         var serverType = GetServerType(serverObject);
         var matchesCurrentLidGuardExecutable = WslCommandUtilities.ExecutableReferencesMatch(serverCommand, expectedExecutableReference);
         var containsExpectedServerCommand = ContainsArgument(serverArguments, LidGuardMcpServerCommand.CommandName) && IsLocalServer(serverType) && IsServerEnabled(serverObject);
-        inspectionResult = CreateInspection(configurationFilePath, true, hasProviderCli, providerCliDisplayText, true, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, serverCommand, DescribeArguments(serverArguments), ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, true, true, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, string.Empty), serverType);
+        inspectionResult = missingServerInspection with
+        {
+            HasNamedServerEntry = true,
+            MatchesCurrentLidGuardExecutable = matchesCurrentLidGuardExecutable,
+            ContainsExpectedServerCommand = containsExpectedServerCommand,
+            ServerType = serverType,
+            ServerCommand = serverCommand,
+            ServerArguments = DescribeArguments(serverArguments),
+            Message = ManagedMcpInspectionResult.GetStatusMessage(configurationFilePath, true, true, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, string.Empty)
+        };
         return true;
     }
 
@@ -175,8 +195,22 @@ internal static class OpenCodeMcpConfigurationDocument
 
     private static JsonArray CreateCommandArray(string executableReference) => new(JsonValue.Create(executableReference), JsonValue.Create(LidGuardMcpServerCommand.CommandName));
 
-    private static ManagedMcpInspectionResult CreateInspection(string configurationFilePath, bool configurationFileExists, bool hasProviderCli, string providerCliDisplayText, bool hasServerEntry, bool matchesCurrentLidGuardExecutable, bool containsExpectedServerCommand, string serverCommand, string serverArguments, string message, string serverType = "")
-        => new(AgentProvider.OpenCode, configurationFilePath, configurationFileExists, hasProviderCli, providerCliDisplayText, hasServerEntry, matchesCurrentLidGuardExecutable, containsExpectedServerCommand, serverType, serverCommand, serverArguments, string.Empty, message);
+    private static ManagedMcpInspectionResult CreateMissingServerInspection(string configurationFilePath, bool configurationFileExists, bool hasProviderCli, string providerCliDisplayText) => new()
+    {
+        Provider = AgentProvider.OpenCode,
+        ConfigurationFilePath = configurationFilePath,
+        ConfigurationFileExists = configurationFileExists,
+        HasProviderCli = hasProviderCli,
+        ProviderCliDisplayText = providerCliDisplayText,
+        HasNamedServerEntry = false,
+        MatchesCurrentLidGuardExecutable = false,
+        ContainsExpectedServerCommand = false,
+        ServerType = string.Empty,
+        ServerCommand = string.Empty,
+        ServerArguments = LocalizationService.GetString("TextDisplayNone"),
+        ServerUrl = string.Empty,
+        Message = string.Empty
+    };
 
     private static string DescribeArguments(IReadOnlyList<string> arguments) => arguments.Count == 0 ? LocalizationService.GetString("TextDisplayNone") : string.Join(" | ", arguments);
 

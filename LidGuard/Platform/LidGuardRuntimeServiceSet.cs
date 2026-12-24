@@ -3,23 +3,23 @@ using LidGuard.Services;
 
 namespace LidGuard.Platform;
 
-public sealed class LidGuardRuntimeServiceSet(IPowerRequestService powerRequestService, IProcessExitWatcher processExitWatcher, LidActionPolicyController lidActionPolicyController, ISystemSuspendService systemSuspendService, IPostStopSuspendSoundPlayer postStopSuspendSoundPlayer, ISystemAudioVolumeController systemAudioVolumeController, ILidStateSource lidStateSource, IVisibleDisplayMonitorCountProvider visibleDisplayMonitorCountProvider) : IDisposable
+public sealed class LidGuardRuntimeServiceSet : IDisposable
 {
-    public IPowerRequestService PowerRequestService { get; } = powerRequestService;
+    public required IPowerRequestService PowerRequestService { get; init; }
 
-    public IProcessExitWatcher ProcessExitWatcher { get; } = processExitWatcher;
+    public required IProcessExitWatcher ProcessExitWatcher { get; init; }
 
-    public LidActionPolicyController LidActionPolicyController { get; } = lidActionPolicyController;
+    public required LidActionPolicyController LidActionPolicyController { get; init; }
 
-    public ISystemSuspendService SystemSuspendService { get; } = systemSuspendService;
+    public required ISystemSuspendService SystemSuspendService { get; init; }
 
-    public IPostStopSuspendSoundPlayer PostStopSuspendSoundPlayer { get; } = postStopSuspendSoundPlayer;
+    public required IPostStopSuspendSoundPlayer PostStopSuspendSoundPlayer { get; init; }
 
-    public ISystemAudioVolumeController SystemAudioVolumeController { get; } = systemAudioVolumeController;
+    public required ISystemAudioVolumeController SystemAudioVolumeController { get; init; }
 
-    public ILidStateSource LidStateSource { get; } = lidStateSource;
+    public required ILidStateSource LidStateSource { get; init; }
 
-    public IVisibleDisplayMonitorCountProvider VisibleDisplayMonitorCountProvider { get; } = visibleDisplayMonitorCountProvider;
+    public required IVisibleDisplayMonitorCountProvider VisibleDisplayMonitorCountProvider { get; init; }
 
     public void Dispose()
     {

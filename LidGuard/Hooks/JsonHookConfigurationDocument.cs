@@ -8,7 +8,6 @@ internal static class JsonHookConfigurationDocument
 
     private const string HookDefinitionsPropertyName = "hooks";
     private const string MatcherPropertyName = "matcher";
-    private const string StatusMessagePropertyName = "statusMessage";
 
     public static bool TryGetOrCreateHooksObject(JsonObject rootObject, string hooksObjectTypeErrorMessage, out JsonObject hooksObject, out string message)
     {
@@ -32,8 +31,10 @@ internal static class JsonHookConfigurationDocument
         return false;
     }
 
-    public static bool TryInspectNestedCommandHookEvent(JsonObject hooksObject, string hookEventName, string expectedHookCommand, string expectedMatcher, string providerDisplayName, Func<string, bool> isManagedHookCommand, Func<JsonObject, string, bool> hasExpectedHookCommand, Func<JsonObject, bool> hasExpectedHookShell, out JsonHookEventInspection inspection, out string message)
+    public static bool TryInspectNestedCommandHookEvent(JsonObject hooksObject, JsonHookInspectionCriteria criteria, out JsonHookEventInspection inspection, out string message)
     {
+        var hookEventName = criteria.HookEventName;
+        var providerDisplayName = criteria.ProviderDisplayName;
         inspection = default;
         message = string.Empty;
         if (!hooksObject.TryGetPropertyValue(hookEventName, out var hookEventNode) || hookEventNode is null) return true;
@@ -61,7 +62,7 @@ internal static class JsonHookConfigurationDocument
                 return false;
             }
 
-            hasExpectedMatcher |= HasExpectedMatcher(GetStringProperty(hookMatcherObject, MatcherPropertyName), expectedMatcher);
+            hasExpectedMatcher |= HasExpectedMatcher(GetStringProperty(hookMatcherObject, MatcherPropertyName), criteria.ExpectedMatcher);
 
             foreach (var hookDefinitionNode in hookDefinitions)
             {
@@ -71,11 +72,11 @@ internal static class JsonHookConfigurationDocument
                     return false;
                 }
 
-                if (!isManagedHookCommand(GetStringProperty(hookDefinitionObject, "command"))) continue;
+                if (!criteria.IsManagedHookDefinition(hookDefinitionObject)) continue;
 
                 hasManagedHook = true;
-                hasExpectedCommand |= hasExpectedHookCommand(hookDefinitionObject, expectedHookCommand);
-                hasExpectedShell |= hasExpectedHookShell(hookDefinitionObject);
+                hasExpectedCommand |= criteria.HasExpectedCommand(hookDefinitionObject);
+                hasExpectedShell |= criteria.HasExpectedShell(hookDefinitionObject);
             }
         }
 
@@ -83,11 +84,13 @@ internal static class JsonHookConfigurationDocument
         return true;
     }
 
-    public static bool TryInspectFlatCommandHookEvent(JsonObject hooksObject, string hookEventName, IEnumerable<string> supportedHookEventNames, string expectedHookCommand, string expectedMatcher, string providerDisplayName, Func<JsonObject, string> getHookCommand, Func<string, string, bool> isManagedHookCommand, Func<JsonObject, string, bool> hasExpectedHookCommand, out JsonHookEventInspection inspection, out string message)
+    public static bool TryInspectFlatCommandHookEvent(JsonObject hooksObject, JsonHookInspectionCriteria criteria, out JsonHookEventInspection inspection, out string message)
     {
+        var expectedMatcher = criteria.ExpectedMatcher;
+        var providerDisplayName = criteria.ProviderDisplayName;
         inspection = default;
         message = string.Empty;
-        foreach (var supportedHookEventName in supportedHookEventNames)
+        foreach (var supportedHookEventName in criteria.SupportedHookEventNames)
         {
             if (!hooksObject.TryGetPropertyValue(supportedHookEventName, out var hookEventNode) || hookEventNode is null) continue;
             if (hookEventNode is not JsonArray hookDefinitions)
@@ -107,10 +110,10 @@ internal static class JsonHookConfigurationDocument
                     return false;
                 }
 
-                if (!isManagedHookCommand(getHookCommand(hookDefinitionObject), hookEventName)) continue;
+                if (!criteria.IsManagedHookDefinition(hookDefinitionObject)) continue;
 
                 hasManagedHook = true;
-                hasExpectedCommand |= hasExpectedHookCommand(hookDefinitionObject, expectedHookCommand);
+                hasExpectedCommand |= criteria.HasExpectedCommand(hookDefinitionObject);
                 hasExpectedMatcher |= HasExpectedMatcher(GetStringProperty(hookDefinitionObject, MatcherPropertyName), expectedMatcher);
             }
 
@@ -177,82 +180,6 @@ internal static class JsonHookConfigurationDocument
         }
 
         return changed;
-    }
-
-    public static bool TryRefreshNestedManagedHookStatusMessage(JsonObject hooksObject, string hookEventName, string statusMessage, string providerDisplayName, Func<string, bool> isManagedHookCommand, out bool changed, out string message)
-    {
-        changed = false;
-        message = string.Empty;
-        if (!hooksObject.TryGetPropertyValue(hookEventName, out var hookEventNode) || hookEventNode is null) return true;
-        if (hookEventNode is not JsonArray hookMatchers)
-        {
-            message = $"{providerDisplayName} hook event '{hookEventName}' must be a JSON array.";
-            return false;
-        }
-
-        foreach (var hookMatcherNode in hookMatchers)
-        {
-            if (hookMatcherNode is not JsonObject hookMatcherObject)
-            {
-                message = $"{providerDisplayName} hook matcher for '{hookEventName}' must be a JSON object.";
-                return false;
-            }
-
-            if (hookMatcherObject[HookDefinitionsPropertyName] is not JsonArray hookDefinitions)
-            {
-                message = $"{providerDisplayName} hook matcher for '{hookEventName}' must contain a hooks array.";
-                return false;
-            }
-
-            foreach (var hookDefinitionNode in hookDefinitions)
-            {
-                if (hookDefinitionNode is not JsonObject hookDefinitionObject)
-                {
-                    message = $"{providerDisplayName} hook definition for '{hookEventName}' must be a JSON object.";
-                    return false;
-                }
-
-                if (!isManagedHookCommand(GetStringProperty(hookDefinitionObject, "command"))) continue;
-                if (GetStringProperty(hookDefinitionObject, StatusMessagePropertyName).Equals(statusMessage, StringComparison.Ordinal)) continue;
-
-                hookDefinitionObject[StatusMessagePropertyName] = statusMessage;
-                changed = true;
-            }
-        }
-
-        return true;
-    }
-
-    public static bool TryRefreshFlatManagedHookStatusMessage(JsonObject hooksObject, string hookEventName, IEnumerable<string> supportedHookEventNames, string statusMessage, string providerDisplayName, Func<JsonObject, string> getHookCommand, Func<string, string, bool> isManagedHookCommand, out bool changed, out string message)
-    {
-        changed = false;
-        message = string.Empty;
-        foreach (var supportedHookEventName in supportedHookEventNames)
-        {
-            if (!hooksObject.TryGetPropertyValue(supportedHookEventName, out var hookEventNode) || hookEventNode is null) continue;
-            if (hookEventNode is not JsonArray hookDefinitions)
-            {
-                message = $"{providerDisplayName} hook event '{supportedHookEventName}' must be a JSON array.";
-                return false;
-            }
-
-            foreach (var hookDefinitionNode in hookDefinitions)
-            {
-                if (hookDefinitionNode is not JsonObject hookDefinitionObject)
-                {
-                    message = $"{providerDisplayName} hook definition for '{supportedHookEventName}' must be a JSON object.";
-                    return false;
-                }
-
-                if (!isManagedHookCommand(getHookCommand(hookDefinitionObject), hookEventName)) continue;
-                if (GetStringProperty(hookDefinitionObject, StatusMessagePropertyName).Equals(statusMessage, StringComparison.Ordinal)) continue;
-
-                hookDefinitionObject[StatusMessagePropertyName] = statusMessage;
-                changed = true;
-            }
-        }
-
-        return true;
     }
 
     public static JsonArray CreateJsonArrayWithSingleNode(JsonNode jsonNode)

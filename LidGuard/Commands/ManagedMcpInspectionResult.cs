@@ -4,8 +4,34 @@ using LidGuard.Sessions;
 
 namespace LidGuard.Commands;
 
-internal readonly record struct ManagedMcpInspectionResult(AgentProvider Provider, string ConfigurationFilePath, bool ConfigurationFileExists, bool HasProviderCli, string ProviderCliDisplayText, bool HasNamedServerEntry, bool MatchesCurrentLidGuardExecutable, bool ContainsExpectedServerCommand, string ServerType, string ServerCommand, string ServerArguments, string ServerUrl, string Message)
+internal readonly record struct ManagedMcpInspectionResult
 {
+    public required AgentProvider Provider { get; init; }
+
+    public required string ConfigurationFilePath { get; init; }
+
+    public required bool ConfigurationFileExists { get; init; }
+
+    public required bool HasProviderCli { get; init; }
+
+    public required string ProviderCliDisplayText { get; init; }
+
+    public required bool HasNamedServerEntry { get; init; }
+
+    public required bool MatchesCurrentLidGuardExecutable { get; init; }
+
+    public required bool ContainsExpectedServerCommand { get; init; }
+
+    public required string ServerType { get; init; }
+
+    public required string ServerCommand { get; init; }
+
+    public required string ServerArguments { get; init; }
+
+    public required string ServerUrl { get; init; }
+
+    public required string Message { get; init; }
+
     public bool IsManagedMcpServerInstalled => HasNamedServerEntry && MatchesCurrentLidGuardExecutable && ContainsExpectedServerCommand;
 
     public bool ShouldRefreshManagedMcpServer => HasNamedServerEntry && ContainsExpectedServerCommand;
