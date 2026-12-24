@@ -1078,8 +1078,8 @@ internal sealed class LidGuardRuntimeCoordinator
             _pendingSuspendCancellationTokenSource = immediatePendingSuspendCancellationTokenSource;
             _pendingStopFollowUpStatus = string.Empty;
             var scheduledResponse = stopFollowUpAwaitContext.ScheduledResponse;
-            var responseMessage = new LidGuardPipeResponseMessage($"Canceled the ask-before-sleep reply wait. Scheduled {scheduledResponse.SuspendMode} {DescribePostStopSuspendDelay(0)} {DescribeSuspendReason(stopFollowUpAwaitContext.ActiveSessionCount)}", scheduledResponse.MessageCode, scheduledResponse.MessageArguments);
-            var suspendSchedule = new SuspendSchedule(scheduledResponse.SuspendMode, 0, scheduledResponse.SuspendReasonCode);
+            var suspendSchedule = new SuspendSchedule(_settings.SuspendMode, 0, GetSuspendReasonCode(stopFollowUpAwaitContext.ActiveSessionCount));
+            var responseMessage = new LidGuardPipeResponseMessage($"Canceled the ask-before-sleep reply wait. Scheduled {suspendSchedule.SuspendMode} {DescribePostStopSuspendDelay(0)} {DescribeSuspendReason(stopFollowUpAwaitContext.ActiveSessionCount)}", scheduledResponse.MessageCode, scheduledResponse.MessageArguments);
             var response = CreateSuccessResponse(responseMessage, suspendSchedule, new StopFollowUpOutcome(StopFollowUpStatuses.Canceled));
             stopFollowUpAwaitContext.SuspendOperation.AppendLog("stop-follow-up-canceled-suspend-immediate", response);
             _ = SuspendAfterDelayAsync(stopFollowUpAwaitContext.SuspendOperation, CreateSuspendWebhookReason(stopFollowUpAwaitContext.ActiveSessionCount), stopFollowUpAwaitContext.ActiveSessionCount, 0, immediatePendingSuspendCancellationTokenSource, null);
@@ -1153,9 +1153,8 @@ internal sealed class LidGuardRuntimeCoordinator
         _pendingStopFollowUpStatus = string.Empty;
         stopFollowUpAwaitContext = TryCreateStopFollowUpAwaitContextInsideGate(suspendOperation, scheduledResponse, activeSessionCount, pendingSuspendCancellationTokenSource);
         _ = SuspendAfterDelayAsync(suspendOperation, CreateSuspendWebhookReason(activeSessionCount), activeSessionCount, postStopSuspendDelaySeconds, pendingSuspendCancellationTokenSource, stopFollowUpAwaitContext);
-        var suspendReasonCode = activeSessionCount == 0 ? LidGuardPipeResponseMessageCodes.SuspendReasonCompleted : LidGuardPipeResponseMessageCodes.SuspendReasonSoftLocked;
         var scheduledSuccessMessage = successMessage with { Text = $"{successMessage.Text} Scheduled {suspendMode} {DescribePostStopSuspendDelay(postStopSuspendDelaySeconds)} {DescribeSuspendReason(activeSessionCount)}" };
-        return CreateSuccessResponse(scheduledSuccessMessage, new SuspendSchedule(suspendMode, postStopSuspendDelaySeconds, suspendReasonCode));
+        return CreateSuccessResponse(scheduledSuccessMessage, new SuspendSchedule(suspendMode, postStopSuspendDelaySeconds, GetSuspendReasonCode(activeSessionCount)));
     }
 
     private async Task SuspendAfterDelayAsync(SuspendOperation suspendOperation, SuspendWebhookReason suspendWebhookReason, int suspendTriggerSessionCount, int postStopSuspendDelaySeconds, CancellationTokenSource pendingSuspendCancellationTokenSource, StopFollowUpAwaitContext stopFollowUpAwaitContext)
@@ -2045,6 +2044,8 @@ internal sealed class LidGuardRuntimeCoordinator
 
         return new ClosedLidPolicyApplicability(true, currentLidAndDisplayState.LidSwitchState, currentLidAndDisplayState.VisibleDisplayMonitorCount, string.Empty);
     }
+
+    private static string GetSuspendReasonCode(int activeSessionCount) => activeSessionCount == 0 ? LidGuardPipeResponseMessageCodes.SuspendReasonCompleted : LidGuardPipeResponseMessageCodes.SuspendReasonSoftLocked;
 
     private static string DescribePostStopSuspendDelay(int postStopSuspendDelaySeconds) => postStopSuspendDelaySeconds == 0 ? "immediately" : $"in {postStopSuspendDelaySeconds} second(s)";
 
