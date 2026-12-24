@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish validated packages to NuGet from the macOS runner.
+        description: Publish validated packages to NuGet.
         required: true
         default: false
         type: boolean
@@ -17,60 +17,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  preflight-windows:
-    if: ${{ github.actor == 'airtaxi' }}
-    name: Preflight Windows Runner
-    runs-on: [self-hosted, Windows, X64, lidguard, windows-host]
-    steps:
-      - name: Check runner
-        shell: pwsh
-        run: |
-          "runner.os=$env:RUNNER_OS"
-          "runner.arch=$env:RUNNER_ARCH"
-          "runner.name=$env:RUNNER_NAME"
-          hostname
-
-  preflight-linux:
-    if: ${{ github.actor == 'airtaxi' }}
-    name: Preflight Linux Runner
-    runs-on: [self-hosted, Linux, X64, lidguard, linux-x64]
-    steps:
-      - name: Check runner
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "runner.os=$RUNNER_OS"
-          echo "runner.arch=$RUNNER_ARCH"
-          echo "runner.name=$RUNNER_NAME"
-          hostname
-
-  preflight-macos:
-    if: ${{ github.actor == 'airtaxi' }}
-    name: Preflight macOS Runner
-    runs-on: [self-hosted, macOS, ARM64, lidguard, macos-arm64]
-    steps:
-      - name: Check runner
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "runner.os=$RUNNER_OS"
-          echo "runner.arch=$RUNNER_ARCH"
-          echo "runner.name=$RUNNER_NAME"
-          hostname
-
   pack-windows:
     if: ${{ github.actor == 'airtaxi' }}
     name: Pack Windows Tool Packages
-    needs: [preflight-windows, preflight-linux, preflight-macos]
-    runs-on: [self-hosted, Windows, X64, lidguard, windows-host]
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: 11.0.x
 
@@ -134,22 +90,29 @@ jobs:
 
   pack-linux:
     if: ${{ github.actor == 'airtaxi' }}
-    name: Pack Linux Tool Packages
-    needs: [preflight-windows, preflight-linux, preflight-macos]
-    runs-on: [self-hosted, Linux, X64, lidguard, linux-x64]
+    name: Pack Linux Tool Package (${{ matrix.runtime-identifier }})
+    # NativeAOT cannot cross-link between Linux architectures, so each RID uses a runner of its own architecture.
+    strategy:
+      matrix:
+        include:
+          - runtime-identifier: linux-x64
+            runner: ubuntu-24.04
+          - runtime-identifier: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: 11.0.x
 
-      - name: Pack Linux RIDs
+      - name: Pack Linux RID
         shell: bash
+        env:
+          RUNTIME_IDENTIFIER: ${{ matrix.runtime-identifier }}
         run: |
           set -euo pipefail
           version="$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' LidGuard/LidGuard.csproj | head -n 1)"
@@ -158,77 +121,31 @@ jobs:
             exit 1
           fi
 
-          rm -rf artifacts
-          pack_root_directory="$GITHUB_WORKSPACE/artifacts/pack"
-          packages_directory="$GITHUB_WORKSPACE/artifacts/packages"
-          logs_directory="$GITHUB_WORKSPACE/artifacts/logs"
-          mkdir -p "$pack_root_directory" "$packages_directory" "$logs_directory"
+          dotnet pack LidGuard/LidGuard.csproj -c Release -p:Platform="$RUNTIME_IDENTIFIER" /p:ContinuousIntegrationBuild=true "/p:PackageOutputPath=$GITHUB_WORKSPACE/artifacts/packages"
 
-          runtime_identifiers="linux-x64"
-          for runtime_identifier in $runtime_identifiers; do
-            runtime_pack_directory="$pack_root_directory/$runtime_identifier"
-            runtime_project_directory="$runtime_pack_directory/LidGuard"
-            mkdir -p "$runtime_pack_directory"
-            cp -R LidGuard "$runtime_project_directory"
-          done
-
-          pack_process_ids=""
-          for runtime_identifier in $runtime_identifiers; do
-            runtime_project_path="$pack_root_directory/$runtime_identifier/LidGuard/LidGuard.csproj"
-            log_path="$logs_directory/pack-$runtime_identifier.log"
-            (
-              set -euo pipefail
-              dotnet pack "$runtime_project_path" -c Release -p:Platform="$runtime_identifier" /p:ContinuousIntegrationBuild=true "/p:PackageOutputPath=$packages_directory"
-            ) > "$log_path" 2>&1 &
-            pack_process_ids="$pack_process_ids $runtime_identifier:$!"
-          done
-
-          failed_runtime_identifiers=""
-          for pack_process_id in $pack_process_ids; do
-            runtime_identifier="${pack_process_id%%:*}"
-            process_id="${pack_process_id##*:}"
-            log_path="$logs_directory/pack-$runtime_identifier.log"
-            if wait "$process_id"; then
-              cat "$log_path"
-            else
-              cat "$log_path"
-              failed_runtime_identifiers="$failed_runtime_identifiers $runtime_identifier"
-            fi
-          done
-
-          if [ -n "$failed_runtime_identifiers" ]; then
-            echo "dotnet pack failed for:$failed_runtime_identifiers" >&2
+          package_path="artifacts/packages/lidguard.$RUNTIME_IDENTIFIER.$version.nupkg"
+          if [ ! -f "$package_path" ]; then
+            echo "Missing expected package: $package_path" >&2
             exit 1
           fi
 
-          for runtime_identifier in $runtime_identifiers; do
-            package_path="artifacts/packages/lidguard.$runtime_identifier.$version.nupkg"
-            if [ ! -f "$package_path" ]; then
-              echo "Missing expected package: $package_path" >&2
-              exit 1
-            fi
-          done
-
-      - name: Upload Linux packages
+      - name: Upload Linux package
         uses: actions/upload-artifact@v4
         with:
-          name: lidguard-packages-linux
+          name: lidguard-packages-${{ matrix.runtime-identifier }}
           path: artifacts/packages/*.nupkg
           if-no-files-found: error
 
   pack-macos:
     if: ${{ github.actor == 'airtaxi' }}
     name: Pack macOS Tool Packages
-    needs: [preflight-windows, preflight-linux, preflight-macos]
-    runs-on: [self-hosted, macOS, ARM64, lidguard, macos-arm64]
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: 11.0.x
 
@@ -318,7 +235,7 @@ jobs:
     if: ${{ github.actor == 'airtaxi' && inputs.publish }}
     name: Publish NuGet Packages
     needs: [pack-windows, pack-linux, pack-macos]
-    runs-on: [self-hosted, macOS, ARM64, lidguard, macos-arm64]
+    runs-on: ubuntu-latest
     environment:
       name: nuget-production
     permissions:
@@ -337,8 +254,6 @@ jobs:
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: 11.0.x
 
@@ -371,6 +286,7 @@ jobs:
           artifacts/packages/lidguard.win-x86.$version.nupkg
           artifacts/packages/lidguard.win-arm64.$version.nupkg
           artifacts/packages/lidguard.linux-x64.$version.nupkg
+          artifacts/packages/lidguard.linux-arm64.$version.nupkg
           artifacts/packages/lidguard.osx-x64.$version.nupkg
           artifacts/packages/lidguard.osx-arm64.$version.nupkg
           artifacts/packages/lidguard.$version.nupkg
