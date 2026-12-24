@@ -105,7 +105,7 @@ foreach (var item in items)
 
 public IReadOnlyList<int> GetItems()
 {
-    lock (_gate) return [..items];
+    lock (_gate) return [.. items];
 }
 
 private void NavigateToPage(Type pageType, object pageParameter)
@@ -193,7 +193,7 @@ public IReadOnlyList<int> GetItems()
 {
     lock (_gate)
     {
-        return [..items];
+        return [.. items];
     }
 }
 
@@ -211,8 +211,12 @@ private void NavigateToPage(Type pageType, object pageParameter)
 - Ternary conditional expressions (`condition ? whenTrue : whenFalse`) must stay on a single physical line. The resulting line may exceed 320 characters; that is allowed for this rule.
 - Logical AND, logical OR, and null-coalescing expressions (`left && right`, `left || right`, `left ?? right`) must stay on a single physical line. The resulting line may exceed 320 characters; that is allowed for this rule.
 - Multiline `switch` expressions are excluded from automatic single-line cleanup; keep them multiline even when the containing expression-bodied member, control statement, or argument expression could otherwise fit on one physical line.
-- Collection expressions returned by `return` or `yield return` must keep one space after the keyword. Use `return [..items];`, never `return[..items];`.
+- Collection expressions returned by `return` or `yield return` must keep one space after the keyword. Use `return [.. items];`, never `return[.. items];`.
+- Spread elements in collection expressions must have one space after `..`. Use `[.. items]`, never `[..items]`. Range expressions such as `items[..2]` keep no space.
+- The closing brace of an initializer, anonymous object, or `switch` expression must not be followed by spaces before `)`, `]`, `,`, `;`, or a member access. Use `new[] { 1, 2 })`, never `new[] { 1, 2 }  )`.
 - Object creation argument lists must not have whitespace between the type and opening parenthesis. Use `new string(' ', count)`, never `new string (' ', count)`.
+- Deconstruction declarations must have one space between the type and the parenthesized designation, and the `in` keyword of a foreach statement must have one space on each side. Use `foreach (var (value, _) in entries)`, never `foreach (var(value, _)in entries)`.
+- Initializers and other braced expressions in a control statement header must stay on the header line when they fit within 320 characters, even when the statement body uses braces. Use `foreach (var channels in new[] { 1, 2, 3, 4 })`, never a header whose array elements are split across lines. When a nested block is expanded, single-line initializers, anonymous objects, and `switch` expressions inside it stay on one line.
 - Parameter and argument lists whose contents can be safely represented as a single expression must stay on a single physical line no matter how long they are, for both calls and definitions/declarations. This applies to method calls, method declarations, constructor calls, constructor declarations, delegates, lambdas, and primary constructors. The resulting line may exceed 320 characters; definitions/declarations such as method declarations must remain on one physical line even when they exceed 320 characters. Do not force CSG0002 on argument lists that contain multi-statement braced lambdas or other multiline braced syntax that should remain expanded. Simple block lambdas with exactly one `return expression;` statement or one expression statement should be collapsed to expression lambdas during cleanup.
 - Do not compress braced blocks into one line inside methods, `if`, `else if`, `else`, `for`, `foreach`, `while`, `do`, `lock`, `using`, `fixed`, `try`, `catch`, or `finally` blocks.
 - When a method, control statement, `try`, `catch`, or `finally` block has nested control flow or nested braced logic compressed into the same physical line, use expanded block formatting to unfold that compact nested structure. For an already multiline parent control block, expand a nested control statement only when it is the only statement in that parent block; otherwise keep simple nested control statements on one line when they fit.
@@ -278,13 +282,14 @@ public FileSystemProviderSnapshotStore() : this(rootDirectoryPath, windowsDataPr
 When validating C# style after edits, you MUST follow this exact workflow. Do NOT deviate from it.
 
 1. **Run `--fix` first, never `--check` then hand-edit.** Always run the guard's `--fix` mode on the relevant project paths before reporting C# work as complete, and before any commit that includes C# changes. Do NOT run `--check` and then manually rewrite every diagnostic by hand — `--fix` already rewrites the safe cases automatically. Only manually fix the spans that `--fix` reports as skipped (unsafe spans: line comments, multiline comments, preprocessor directives, disabled text, unsafe multiline braced syntax).
-2. **Do NOT re-read files just to verify guard-applied auto-fixes.** After `--fix` completes, if the guard did NOT report any unsafe/skipped spans, do NOT open the affected files in a `Read` call to "confirm" what the guard changed. The guard's fix report is authoritative. Re-reading those files wastes cache-read tokens for no benefit. Only open a file when you need to manually fix an unsafe span that the guard explicitly reported as skipped.
+2. **Do NOT re-read files just to verify guard-applied auto-fixes.** After `--fix` completes, if the guard did NOT report any unsafe/skipped spans, do NOT open the affected files in a `Read` call to "confirm" what the guard changed. The guard's fix report is authoritative: it prints a `CHANGED <path>(<line>)` entry with `Before:` and `After:` lines for each rewritten block, so use those lines as the reference for later edits. The report shows up to 40 blocks and 15 lines per side, and states how much was left out. Re-reading those files wastes cache-read tokens for no benefit. Only open a file when you need to manually fix an unsafe span that the guard explicitly reported as skipped.
 3. **If the guard reports unsafe/skipped spans**, manually fix only those spans, then you MAY re-run `--fix` on the affected files to confirm they are clean. After that confirmation run, do NOT re-read the files again unless the confirmation report still shows remaining unsafe spans.
+4. **Run `dotnet format` last, after the guard pass.** Once the guard run is clean and any unsafe/skipped spans are fixed, run `dotnet format` against the workspace that owns the edited files, scoped to the files changed in the current task. Run this before reporting the C# work as complete and before any commit that includes C# changes. Do NOT re-read files just to verify `dotnet format` output either; the command's console output is authoritative. See the `dotnet format pass` section below for the exact commands.
 
 ### Guard details
 
 - The guard project lives at `tools/CSharpStyleGuard/CSharpStyleGuard.csproj` inside this skill directory (the same directory as this `SKILL.md`). All `dotnet run` commands below use the relative path `tools/CSharpStyleGuard/CSharpStyleGuard.csproj` from this `SKILL.md`. If this skill is installed under a different `CODEX_HOME`/`ZCODE_HOME`, resolve the path relative to this `SKILL.md` instead of hard-coding `.codex`.
-- For C# formatting verification or automatic cleanup of the ternary-expression, logical/null-coalescing binary-expression, pattern spacing, collection-expression keyword spacing, object-creation argument-list spacing, single-expression parameter/argument-list, single-statement control-flow, nested braced block, constructor initializer, expression-bodied member, and block-bodied-to-expression-bodied conversion rules above, use the Roslyn-based guard in `tools/CSharpStyleGuard`.
+- For C# formatting verification or automatic cleanup of the ternary-expression, logical/null-coalescing binary-expression, pattern spacing, collection-expression keyword spacing, object-creation argument-list spacing, deconstruction and foreach `in` spacing, single-expression parameter/argument-list, single-statement control-flow, nested braced block, constructor initializer, expression-bodied member, and block-bodied-to-expression-bodied conversion rules above, use the Roslyn-based guard in `tools/CSharpStyleGuard`.
 - If repository-local restrictions prevent running `dotnet run`, state that explicitly before finishing.
 - Check files or directories with:
 
@@ -307,5 +312,25 @@ dotnet run --project tools/CSharpStyleGuard/CSharpStyleGuard.csproj -- --fix --a
 ```
 
 - The guard intentionally allows lines over 320 characters for ternary, logical/null-coalescing, and single-expression parameter/argument-list rules. The guard applies the 320-character threshold to control-flow, exception-handling, constructor-initializer, expression-bodied member, and block-bodied-to-expression-bodied conversion rewrites that would otherwise create a new single physical line. For block-bodied-to-expression-bodied conversions (CSG0013), when the single-line form exceeds 320 characters, the guard splits the expression onto the next line with `=>` remaining on the declaration line.
-- The guard skips automatic rewriting for spans that contain line comments, multiline comments, preprocessor directives, disabled text, or unsafe multiline braced syntax, and reports those cases for manual cleanup. For CSG0002 specifically, the guard reports only cases it can safely rewrite automatically, including simple block lambdas with one `return expression;` or one expression statement. For CSG0013 specifically, the guard converts block-bodied members (methods, local functions, constructors, destructors, operators, conversion operators, and accessors) with a single `return expression;` or single expression statement to expression-bodied syntax, skipping collection-return bodies (handled by CSG0008) and multiline switch expressions.
+- The guard skips automatic rewriting for spans that contain line comments, multiline comments, preprocessor directives, disabled text, or unsafe multiline braced syntax, and reports those cases for manual cleanup. A block with an `#if`, `#elif`, `#else`, or `#endif` directive between its statements counts as a multi-statement block, because its number of statements depends on the build configuration, so it keeps its braces and is not reported. For CSG0002 specifically, the guard reports only cases it can safely rewrite automatically, including simple block lambdas with one `return expression;` or one expression statement. For CSG0013 specifically, the guard converts block-bodied members (methods, local functions, constructors, destructors, operators, conversion operators, and accessors) with a single `return expression;` or single expression statement to expression-bodied syntax, skipping collection-return bodies (handled by CSG0008) and multiline switch expressions.
 - The guard's `dotnet run` commands are exempt from repository-local build restrictions and may be run whenever needed, even when ordinary project builds are prohibited.
+
+### dotnet format pass
+
+- After the guard pass is clean, the final step is `dotnet format` against the solution (`.sln`) or project (`.csproj`) that owns the files edited in the current task.
+- Scope the run to the files changed in that task so unrelated files are not reformatted:
+
+```powershell
+dotnet format <project-or-solution> --include <changed-file-or-folder> [more-paths]
+```
+
+- Prefer the scoped form above. Pass the same paths that were given to the guard, or the files added or modified for the current task.
+- To intentionally format the entire workspace, drop `--include`:
+
+```powershell
+dotnet format <project-or-solution>
+```
+
+- `dotnet format` reads `.editorconfig` preferences and may restore, compile, and run analyzers for the workspace. If repository-local restrictions prevent running it, or no project or solution owns the edited files, state that explicitly before finishing.
+- Do not re-read files to verify `dotnet format` output; its console output is authoritative.
+- `dotnet format` is the final pass. If it rewrites spans against the C# Formatting rules above, which can happen when the repository's `.editorconfig` escalates conflicting style rules such as brace or expression-body preferences, re-run the guard `--fix` on the affected files once and report the conflict instead of looping between the two tools.

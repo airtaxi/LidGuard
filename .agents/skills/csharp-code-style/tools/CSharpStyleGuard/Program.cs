@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -13,8 +14,11 @@ internal static class Program
     private static readonly HashSet<string> s_excludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase) { ".git", ".vs", "bin", "obj" };
     private static readonly Regex s_gitDiffHunkHeaderRegex = new(@"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", RegexOptions.Compiled);
 
+    internal static Regex GitDiffHunkHeaderRegex => s_gitDiffHunkHeaderRegex;
+
     public static int Main(string[] commandLineArguments)
     {
+        Console.OutputEncoding = new UTF8Encoding(false);
         var commandLineOptions = CommandLineOptions.Parse(commandLineArguments);
         if (commandLineOptions.ShowHelp)
         {
@@ -42,6 +46,7 @@ internal static class Program
         var totalDiagnosticCount = 0;
         var totalModifiedCount = 0;
         var totalFixedDiagnosticCount = 0;
+        var changeReport = new ChangeReport();
 
         foreach (var sourceFilePath in sourceFilePaths)
         {
@@ -53,12 +58,15 @@ internal static class Program
             totalFixedDiagnosticCount += fileResult.FixedDiagnosticCount;
             // In --fix mode the remaining Diagnostics are spans the guard could not safely rewrite (skipped). In --check mode all diagnostics are reported.
             foreach (var styleDiagnostic in fileResult.Diagnostics) Console.WriteLine(styleDiagnostic.ToDisplayString());
+            if (fileResult is { Modified: true, OriginalText: { } originalText }) changeReport.WriteFileChanges(sourceFilePath, originalText);
         }
+
+        changeReport.WriteOmittedBlockCount();
 
         if (commandLineOptions.FixFiles)
         {
             Console.WriteLine($"CSharpStyleGuard fixed {totalModifiedCount} file(s) and {totalFixedDiagnosticCount} diagnostic(s), skipped {totalDiagnosticCount} diagnostic(s).");
-            if (totalFixedDiagnosticCount > 0) Console.WriteLine("REMINDER: If you are an AI agent, per the skill instructions you MUST NOT re-read files to verify guard-applied auto-fixes. Do not open the affected files in a Read call unless the guard reported unsafe/skipped spans that require manual fixing.");
+            if (totalFixedDiagnosticCount > 0) Console.WriteLine("REMINDER: If you are an AI agent, per the skill instructions you MUST NOT re-read files to verify guard-applied auto-fixes. Use the Before/After blocks above as the reference for the current file contents. Do not open the affected files in a Read call unless the guard reported unsafe/skipped spans that require manual fixing.");
         }
         else
         {
@@ -114,7 +122,8 @@ internal static class Program
 
     private static FileResult ProcessSourceFile(string sourceFilePath, bool fixFile, IReadOnlyList<LineRange>? changedLineRanges)
     {
-        var sourceText = SourceText.From(File.ReadAllText(sourceFilePath));
+        var (originalText, encoding) = ReadSourceFile(sourceFilePath);
+        var sourceText = SourceText.From(originalText);
         var initialDiagnostics = AnalyzeSourceText(sourceText, sourceFilePath, changedLineRanges);
         if (!fixFile || initialDiagnostics.Count == 0) return new FileResult(initialDiagnostics, false, 0);
 
@@ -125,7 +134,7 @@ internal static class Program
             var diagnostics = AnalyzeSourceText(sourceText, sourceFilePath, changedLineRanges);
             if (diagnostics.Count == 0)
             {
-                if (modified) File.WriteAllText(sourceFilePath, sourceText.ToString());
+                if (modified) File.WriteAllText(sourceFilePath, sourceText.ToString(), encoding);
 
                 break;
             }
@@ -141,10 +150,18 @@ internal static class Program
 
         // Diagnostics that still remain after all fix passes are the ones the guard could not rewrite safely (unsafe spans).
         var remainingDiagnostics = AnalyzeSourceText(sourceText, sourceFilePath, changedLineRanges);
-        if (modified) File.WriteAllText(sourceFilePath, sourceText.ToString());
+        if (modified) File.WriteAllText(sourceFilePath, sourceText.ToString(), encoding);
 
         var fixedDiagnosticCount = initialDiagnostics.Count - remainingDiagnostics.Count;
-        return new FileResult(remainingDiagnostics, modified, fixedDiagnosticCount);
+        return new FileResult(remainingDiagnostics, modified, fixedDiagnosticCount, originalText);
+    }
+
+    /// <summary>Reads a source file with the encoding that writes it back with the same byte order mark, or without one when the file has none.</summary>
+    private static (string Text, Encoding Encoding) ReadSourceFile(string sourceFilePath)
+    {
+        using var reader = new StreamReader(sourceFilePath, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), detectEncodingFromByteOrderMarks: true);
+        var text = reader.ReadToEnd();
+        return (text, reader.CurrentEncoding);
     }
 
     private static List<StyleDiagnostic> AnalyzeSourceText(SourceText sourceText, string sourceFilePath, IReadOnlyList<LineRange>? changedLineRanges)
@@ -158,7 +175,7 @@ internal static class Program
 
     private static List<StyleDiagnostic> SelectDiagnosticsInChangedLineRanges(IReadOnlyList<StyleDiagnostic> diagnostics, SourceText sourceText, IReadOnlyList<LineRange>? changedLineRanges)
     {
-        if (changedLineRanges is null) return [..diagnostics];
+        if (changedLineRanges is null) return [.. diagnostics];
         if (changedLineRanges.Count == 0) return [];
 
         return diagnostics.Where(styleDiagnostic => DiagnosticIntersectsChangedLineRanges(styleDiagnostic, sourceText, changedLineRanges)).ToList();
@@ -195,6 +212,22 @@ internal static class Program
         return spacedNode?.ToString() ?? normalizedNode.ToString();
     }
 
+    /// <summary>Gets whether <paramref name="block"/> holds exactly one statement in every build configuration, so that it can be written without braces.</summary>
+    internal static bool HasExactlyOneStatement(BlockSyntax block) => block.Statements.Count == 1 && !HasConditionalDirectiveBetweenStatements(block);
+
+    /// <summary>
+    /// Gets whether an #if, #elif, #else, or #endif directive lies directly in <paramref name="block"/>, where it makes the number of statements depend on the build
+    /// configuration. Directives inside a statement of the block do not count.
+    /// </summary>
+    internal static bool HasConditionalDirectiveBetweenStatements(BlockSyntax block)
+    {
+        if (!block.ContainsDirectives) return false;
+
+        return block.DescendantTrivia().Any(trivia => IsConditionalDirective(trivia) && block.Span.Contains(trivia.SpanStart) && !block.Statements.Any(statement => statement.Span.Contains(trivia.SpanStart)));
+    }
+
+    private static bool IsConditionalDirective(SyntaxTrivia trivia) => trivia.Kind() is SyntaxKind.IfDirectiveTrivia or SyntaxKind.ElifDirectiveTrivia or SyntaxKind.ElseDirectiveTrivia or SyntaxKind.EndIfDirectiveTrivia;
+
     internal static SyntaxNode? ApplySpacingRewriters(SyntaxNode syntaxNode)
     {
         var spacedNode = IsPatternSpacingRewriter.Shared.Visit(syntaxNode);
@@ -204,6 +237,9 @@ internal static class Program
         spacedNode = CollectionExpressionSpacingRewriter.Shared.Visit(spacedNode);
         spacedNode = ObjectCreationArgumentListSpacingRewriter.Shared.Visit(spacedNode);
         spacedNode = CastExpressionSpacingRewriter.Shared.Visit(spacedNode);
+        spacedNode = TypeSpacingRewriter.Shared.Visit(spacedNode);
+        spacedNode = DeconstructionSpacingRewriter.Shared.Visit(spacedNode);
+        spacedNode = BracedExpressionCloseBraceSpacingRewriter.Shared.Visit(spacedNode);
         return spacedNode;
     }
 
@@ -276,6 +312,8 @@ internal static class Program
             process.StartInfo.UseShellExecute = false;
             process.StartInfo.RedirectStandardOutput = true;
             process.StartInfo.RedirectStandardError = true;
+            process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
+            process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
             process.StartInfo.CreateNoWindow = true;
             process.StartInfo.ArgumentList.Add("-C");
             process.StartInfo.ArgumentList.Add(repositoryRootPath);
@@ -307,6 +345,13 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
     private readonly string _endOfLine = GetEndOfLine(sourceText);
 
     public List<StyleDiagnostic> Diagnostics { get; } = [];
+
+    public override void Visit(SyntaxNode? node)
+    {
+        if (node is ExpressionSyntax expression) ReportControlStatementHeaderExpressionIfNeeded(expression);
+        if (node is InitializerExpressionSyntax or AnonymousObjectCreationExpressionSyntax or SwitchExpressionSyntax) ReportCloseBraceSpacingIfNeeded(node);
+        base.Visit(node);
+    }
 
     public override void VisitMethodDeclaration(MethodDeclarationSyntax node)
     {
@@ -458,8 +503,15 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
         base.VisitForEachStatement(node);
     }
 
+    public override void VisitDeclarationExpression(DeclarationExpressionSyntax node)
+    {
+        ReportDeconstructionDesignationSpacingIfNeeded(node);
+        base.VisitDeclarationExpression(node);
+    }
+
     public override void VisitForEachVariableStatement(ForEachVariableStatementSyntax node)
     {
+        ReportForEachVariableInKeywordSpacingIfNeeded(node);
         ReportNestedControlStatementIfNeeded(node);
         ReportNestedBlockExpansionIfNeeded(node, node.Statement, node.Span, true);
         ReportSingleStatementControlIfNeeded(node, node.Statement, statement => node.WithStatement(statement));
@@ -611,6 +663,69 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
         Diagnostics.Add(new StyleDiagnostic(_sourceFilePath, spacingSpan, linePositionSpan.Start.Line + 1, linePositionSpan.Start.Character + 1, "CSG0012", message, true, node, string.Empty));
     }
 
+    /// <summary>Reports a deconstruction declaration such as <c>var(first, second)</c> that has no space between the type and the parenthesized designation.</summary>
+    private void ReportDeconstructionDesignationSpacingIfNeeded(DeclarationExpressionSyntax node)
+    {
+        if (node.Designation is not ParenthesizedVariableDesignationSyntax designation) return;
+
+        ReportMissingSpaceBetweenTokens(node, node.Type.GetLastToken(), designation.OpenParenToken, "Deconstruction declarations must have one space between the type and the parenthesized designation.");
+    }
+
+    /// <summary>Reports a foreach statement over deconstructed variables such as <c>foreach (var (first, second)in items)</c> that has no space before or after the in keyword.</summary>
+    private void ReportForEachVariableInKeywordSpacingIfNeeded(ForEachVariableStatementSyntax node)
+    {
+        const string Message = "The in keyword of a foreach statement must have one space on each side.";
+        ReportMissingSpaceBetweenTokens(node, node.Variable.GetLastToken(), node.InKeyword, Message);
+        ReportMissingSpaceBetweenTokens(node, node.InKeyword, node.Expression.GetFirstToken(), Message);
+    }
+
+    /// <summary>
+    /// Reports <paramref name="leftToken"/> and <paramref name="rightToken"/> written with nothing between them, and replaces the two tokens with themselves joined by one
+    /// space.
+    /// </summary>
+    private void ReportMissingSpaceBetweenTokens(SyntaxNode node, SyntaxToken leftToken, SyntaxToken rightToken, string message)
+    {
+        if (leftToken.RawKind == 0 || rightToken.RawKind == 0 || leftToken.IsMissing || rightToken.IsMissing) return;
+        if (leftToken.Span.End != rightToken.SpanStart) return;
+
+        var span = TextSpan.FromBounds(leftToken.SpanStart, rightToken.Span.End);
+        var linePositionSpan = _sourceText.Lines.GetLinePositionSpan(span);
+        Diagnostics.Add(new StyleDiagnostic(_sourceFilePath, span, linePositionSpan.Start.Line + 1, linePositionSpan.Start.Character + 1, "CSG0014", message, true, node, $"{leftToken.Text} {rightToken.Text}"));
+    }
+
+    /// <summary>Reports a control statement header whose braced expression is split across lines although it fits on the header line.</summary>
+    private void ReportControlStatementHeaderExpressionIfNeeded(ExpressionSyntax node)
+    {
+        if (!SingleLineBracedExpressionMap.IsCollapsibleControlStatementHeaderExpression(node)) return;
+
+        var nextToken = node.GetLastToken().GetNextToken();
+        var span = TextSpan.FromBounds(node.SpanStart, nextToken.Span.End);
+        var replacementText = Program.CreateSingleLineText(node) + nextToken.Text;
+        if (!nextToken.IsKind(SyntaxKind.CloseParenToken) && !nextToken.IsKind(SyntaxKind.SemicolonToken)) return;
+        if (!FitsPhysicalLine(span.Start, replacementText)) return;
+
+        var canFixAutomatically = !ContainsUnsafeTrivia(node) && string.IsNullOrWhiteSpace(nextToken.LeadingTrivia.ToFullString());
+        var message = $"Braced expressions in a control statement header must stay on the header line when the resulting line is {Program.LineLengthThreshold} characters or shorter.";
+        var fullMessage = canFixAutomatically ? message : $"{message} Automatic rewriting was skipped because the span contains comments, directives, or disabled text.";
+        var linePositionSpan = _sourceText.Lines.GetLinePositionSpan(span);
+        Diagnostics.Add(new StyleDiagnostic(_sourceFilePath, span, linePositionSpan.Start.Line + 1, linePositionSpan.Start.Character + 1, "CSG0015", fullMessage, canFixAutomatically, node, replacementText));
+    }
+
+    /// <summary>Reports spaces between the closing brace of a braced expression and a following token that must touch it, such as a closing parenthesis.</summary>
+    private void ReportCloseBraceSpacingIfNeeded(SyntaxNode node)
+    {
+        var closeBraceToken = node.GetLastToken();
+        var nextToken = closeBraceToken.GetNextToken();
+        if (nextToken.RawKind == 0 || !BracedExpressionCloseBraceSpacingRewriter.IsAttachedToPreviousToken(nextToken)) return;
+
+        var span = TextSpan.FromBounds(closeBraceToken.Span.End, nextToken.SpanStart);
+        var spacingText = _sourceText.ToString(span);
+        if (spacingText.Length == 0 || !string.IsNullOrWhiteSpace(spacingText) || spacingText.AsSpan().IndexOfAny('\r', '\n') >= 0) return;
+
+        var linePositionSpan = _sourceText.Lines.GetLinePositionSpan(span);
+        Diagnostics.Add(new StyleDiagnostic(_sourceFilePath, span, linePositionSpan.Start.Line + 1, linePositionSpan.Start.Character + 1, "CSG0016", "The closing brace of an initializer, anonymous object, or switch expression must not be followed by spaces before a closing delimiter, separator, or member access.", true, node, string.Empty));
+    }
+
     private void ReportTryBlockIfMultiline(TryStatementSyntax tryStatement)
     {
         var tryBlockSpan = TextSpan.FromBounds(tryStatement.TryKeyword.SpanStart, tryStatement.Block.Span.End);
@@ -620,7 +735,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private void ReportExceptionHandlingClauseIfMultiline(SyntaxNode node, BlockSyntax block, TextSpan span, string replacementText)
     {
-        if (block.Statements.Count > 1) return;
+        if (block.Statements.Count > 1 || Program.HasConditionalDirectiveBetweenStatements(block)) return;
         if (block.Statements.Count == 1 && IsNestedControlOrBracedStatement(block.Statements[0])) return;
 
         var linePositionSpan = _sourceText.Lines.GetLinePositionSpan(span);
@@ -774,7 +889,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
     {
         if (statement is BlockSyntax block)
         {
-            if (block.Statements.Count != 1) return null;
+            if (!Program.HasExactlyOneStatement(block)) return null;
 
             return TryCreateSingleLineIfBranchStatement(block.Statements[0]);
         }
@@ -786,7 +901,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
     {
         if (statement is BlockSyntax block)
         {
-            if (block.Statements.Count != 1) return null;
+            if (!Program.HasExactlyOneStatement(block)) return null;
 
             return TryCreateSingleLineElseBranchStatement(block.Statements[0]);
         }
@@ -800,7 +915,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
     {
         if (statement is BlockSyntax block)
         {
-            if (block.Statements.Count != 1) return null;
+            if (!Program.HasExactlyOneStatement(block)) return null;
 
             return TryCreateSingleLineControlBodyStatement(block.Statements[0]);
         }
@@ -901,7 +1016,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private void ReportConstructorInitializerIfNeeded(ConstructorDeclarationSyntax node)
     {
-        if (node.Initializer is null || node.Body is null || node.Body.Statements.Count != 0) return;
+        if (node.Initializer is null || node.Body is null || node.Body.Statements.Count != 0 || Program.HasConditionalDirectiveBetweenStatements(node.Body)) return;
 
         var linePositionSpan = _sourceText.Lines.GetLinePositionSpan(node.Span);
         if (linePositionSpan.Start.Line == linePositionSpan.End.Line) return;
@@ -1085,7 +1200,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private string? TryCreateCollectionReturnExpressionBodiedMemberReplacement(SyntaxNode memberNode, BlockSyntax body)
     {
-        if (body.Statements.Count != 1) return null;
+        if (!Program.HasExactlyOneStatement(body)) return null;
         if (body.Statements[0] is not ReturnStatementSyntax { Expression: CollectionExpressionSyntax collectionExpression }) return null;
 
         var headerText = TryCreateExpressionBodiedMemberHeaderText(memberNode);
@@ -1128,9 +1243,10 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private string CreateExpressionWithAlignedDelimiterReplacement(string firstLine, InitializerExpressionSyntax initializer, string baseIndentation, string semicolonText)
     {
-        var normalizedInitializer = initializer.NormalizeWhitespace(indentation: "    ", eol: _endOfLine, elasticTrivia: false);
+        var singleLineExpressions = new SingleLineBracedExpressionMap();
+        var normalizedInitializer = singleLineExpressions.ReplaceWithPlaceholders(initializer).NormalizeWhitespace(indentation: "    ", eol: _endOfLine, elasticTrivia: false);
         var spacedInitializer = Program.ApplySpacingRewriters(normalizedInitializer) ?? normalizedInitializer;
-        var normalizedInitializerLines = SplitLines(spacedInitializer.ToString());
+        var normalizedInitializerLines = SplitLines(singleLineExpressions.RestoreExpressions(spacedInitializer.ToString()));
         if (normalizedInitializerLines.Count == 0) return firstLine + semicolonText;
         if (normalizedInitializerLines.Count == 1) return string.Join(_endOfLine, firstLine, baseIndentation + normalizedInitializerLines[0] + semicolonText);
 
@@ -1204,10 +1320,12 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private string CreateExpandedText(SyntaxNode node, TextSpan span)
     {
-        var rewrittenNode = NestedControlBlockRewriter.Shared.Visit(node) ?? node;
+        var singleLineExpressions = new SingleLineBracedExpressionMap();
+        var placeholderNode = singleLineExpressions.ReplaceWithPlaceholders(node);
+        var rewrittenNode = NestedControlBlockRewriter.Shared.Visit(placeholderNode) ?? placeholderNode;
         var normalizedNode = rewrittenNode.NormalizeWhitespace(indentation: "    ", eol: _endOfLine, elasticTrivia: false);
         var spacedNode = Program.ApplySpacingRewriters(normalizedNode);
-        var normalizedText = (spacedNode ?? normalizedNode).ToString();
+        var normalizedText = singleLineExpressions.RestoreExpressions((spacedNode ?? normalizedNode).ToString());
         return IndentContinuationLines(normalizedText, GetLineIndentation(span.Start));
     }
 
@@ -1235,7 +1353,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private bool DirectNestedStatementNeedsExpansion(BlockSyntax block)
     {
-        if (block.Statements.Count != 1) return false;
+        if (!Program.HasExactlyOneStatement(block)) return false;
 
         var statement = block.Statements[0];
         if (statement is TryStatementSyntax) return false;
@@ -1247,7 +1365,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
     {
         if (statement.Parent is not BlockSyntax block) return false;
         if (!IsControlStatementBodyBlock(block)) return false;
-        return block.Statements.Count == 1 && IsSameNode(block.Statements[0], statement);
+        return Program.HasExactlyOneStatement(block) && IsSameNode(block.Statements[0], statement);
     }
 
     private static bool IsMethodLikeBodyBlock(BlockSyntax block)
@@ -1364,7 +1482,7 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
 
     private static ExpressionSyntax? TryGetSingleMemberBlockExpression(BlockSyntax block)
     {
-        if (block.Statements.Count != 1) return null;
+        if (!Program.HasExactlyOneStatement(block)) return null;
 
         return block.Statements[0] switch
         {
@@ -1501,6 +1619,98 @@ internal sealed class SingleLineRuleWalker(SourceText sourceText, string sourceF
     }
 }
 
+/// <summary>
+/// Keeps expressions with braces, such as <c>new[] { 1, 2 }</c>, on one line while the surrounding statements are normalized to multiple lines. The expressions are
+/// swapped for placeholder identifiers before normalization and restored as single-line text afterwards.
+/// </summary>
+internal sealed class SingleLineBracedExpressionMap
+{
+    private readonly Dictionary<string, string> _expressionTextByPlaceholder = new(StringComparer.Ordinal);
+
+    public SyntaxNode ReplaceWithPlaceholders(SyntaxNode node)
+    {
+        var expressions = node.DescendantNodes(descendantNode => descendantNode == node || !ShouldKeepOnSingleLine(descendantNode)).Where(descendantNode => descendantNode != node && ShouldKeepOnSingleLine(descendantNode)).ToList();
+        return node.ReplaceNodes(expressions, (expression, _) => CreatePlaceholder(expression));
+    }
+
+    public string RestoreExpressions(string text)
+    {
+        foreach (var (placeholder, expressionText) in _expressionTextByPlaceholder) text = text.Replace(placeholder, expressionText, StringComparison.Ordinal);
+        return text;
+    }
+
+    private SyntaxNode CreatePlaceholder(SyntaxNode expression)
+    {
+        var placeholder = $"__SingleLineBracedExpression{_expressionTextByPlaceholder.Count}__";
+        _expressionTextByPlaceholder.Add(placeholder, Program.CreateSingleLineText(expression));
+        return SyntaxFactory.IdentifierName(placeholder).WithTriviaFrom(expression);
+    }
+
+    /// <summary>
+    /// Gets whether <paramref name="node"/> is an expression with braces that is written on one line, or one in a control statement header that fits on one line.
+    /// </summary>
+    private static bool ShouldKeepOnSingleLine(SyntaxNode node)
+    {
+        // An initializer can be swapped for an identifier only where it is an element of another initializer.
+        if (node is InitializerExpressionSyntax && node.Parent is not InitializerExpressionSyntax) return false;
+        if (IsMultiline(node)) return IsCollapsibleControlStatementHeaderExpression(node);
+
+        return IsBracedExpressionWithoutBlock(node);
+    }
+
+    /// <summary>Gets whether <paramref name="node"/> is a multiline expression with braces in a control statement header that fits on one line.</summary>
+    public static bool IsCollapsibleControlStatementHeaderExpression(SyntaxNode node)
+        => IsControlStatementHeaderExpression(node) && IsMultiline(node) && IsBracedExpressionWithoutBlock(node) && !node.DescendantNodesAndSelf().OfType<SwitchExpressionSyntax>().Any(IsMultiline) && Program.CreateSingleLineText(node).Length <= Program.LineLengthThreshold;
+
+    private static bool IsBracedExpressionWithoutBlock(SyntaxNode node) => node is ExpressionSyntax && node.DescendantNodesAndSelf().Any(IsBracedExpression) && !node.DescendantNodes().OfType<BlockSyntax>().Any();
+
+    private static bool IsBracedExpression(SyntaxNode node) => node is InitializerExpressionSyntax or AnonymousObjectCreationExpressionSyntax or SwitchExpressionSyntax;
+
+    private static bool IsMultiline(SyntaxNode node) => node.ToString().AsSpan().IndexOfAny('\r', '\n') >= 0;
+
+    private static bool IsControlStatementHeaderExpression(SyntaxNode node)
+        => node.Parent switch
+        {
+            IfStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or UsingStatementSyntax or LockStatementSyntax => true,
+            EqualsValueClauseSyntax { Parent.Parent.Parent: ForStatementSyntax or UsingStatementSyntax or FixedStatementSyntax } => true,
+            _ => false
+        };
+}
+
+/// <summary>
+/// Removes the line breaks and extra spaces that NormalizeWhitespace leaves after the closing brace of an initializer, anonymous object, or switch expression, as in
+/// <c>new[] { 1, 2 }  )</c>.
+/// </summary>
+internal sealed class BracedExpressionCloseBraceSpacingRewriter : CSharpSyntaxRewriter
+{
+    public static BracedExpressionCloseBraceSpacingRewriter Shared { get; } = new();
+
+    public override SyntaxToken VisitToken(SyntaxToken token)
+    {
+        var visitedToken = base.VisitToken(token);
+        if (TryGetSpacing(token.GetPreviousToken(), token) is not null) visitedToken = visitedToken.WithLeadingTrivia();
+        if (TryGetSpacing(token, token.GetNextToken()) is { } spacing) visitedToken = visitedToken.WithTrailingTrivia(spacing.Length == 0 ? SyntaxTriviaList.Empty : SyntaxFactory.TriviaList(SyntaxFactory.Space));
+        return visitedToken;
+    }
+
+    /// <summary>Gets the text that belongs between the two tokens, or null when the existing trivia must be kept.</summary>
+    private static string? TryGetSpacing(SyntaxToken leftToken, SyntaxToken rightToken)
+    {
+        if (!leftToken.IsKind(SyntaxKind.CloseBraceToken) || rightToken.RawKind == 0) return null;
+        if (leftToken.Parent is not (InitializerExpressionSyntax or AnonymousObjectCreationExpressionSyntax or SwitchExpressionSyntax)) return null;
+
+        var currentSpacing = leftToken.TrailingTrivia.ToFullString() + rightToken.LeadingTrivia.ToFullString();
+        if (!string.IsNullOrWhiteSpace(currentSpacing)) return null;
+        if (IsAttachedToPreviousToken(rightToken)) return string.Empty;
+
+        return currentSpacing.Length > 1 && currentSpacing.AsSpan().IndexOfAny('\r', '\n') < 0 ? " " : null;
+    }
+
+    /// <summary>Gets whether <paramref name="token"/> is written directly after the preceding closing brace, without a space.</summary>
+    public static bool IsAttachedToPreviousToken(SyntaxToken token)
+        => token.Kind() is SyntaxKind.CloseParenToken or SyntaxKind.CloseBracketToken or SyntaxKind.OpenBracketToken or SyntaxKind.DotToken or SyntaxKind.CommaToken or SyntaxKind.SemicolonToken or SyntaxKind.ExclamationToken || (token.IsKind(SyntaxKind.QuestionToken) && token.Parent is ConditionalAccessExpressionSyntax);
+}
+
 internal sealed class NestedControlBlockRewriter : CSharpSyntaxRewriter
 {
     public static NestedControlBlockRewriter Shared { get; } = new();
@@ -1634,7 +1844,10 @@ internal sealed class SwitchExpressionSpacingRewriter : CSharpSyntaxRewriter
     {
         var switchExpression = (SwitchExpressionSyntax?)base.VisitSwitchExpression(node) ?? node;
         var closeBraceToken = switchExpression.CloseBraceToken;
+        var precedingTrivia = closeBraceToken.GetPreviousToken().TrailingTrivia;
+        if (precedingTrivia.ToFullString() + closeBraceToken.LeadingTrivia.ToFullString() == " ") return switchExpression;
         if (HasEndOfLineTrivia(closeBraceToken.LeadingTrivia) || closeBraceToken.LeadingTrivia.ToFullString() == " ") return switchExpression;
+        if (precedingTrivia.ToFullString().AsSpan().IndexOfAny('\r', '\n') >= 0) return switchExpression;
 
         return switchExpression.WithCloseBraceToken(closeBraceToken.WithLeadingTrivia(SyntaxFactory.Space));
     }
@@ -1656,6 +1869,12 @@ internal sealed class CollectionExpressionSpacingRewriter : CSharpSyntaxRewriter
     {
         var yieldStatement = (YieldStatementSyntax?)base.VisitYieldStatement(node) ?? node;
         return yieldStatement.Expression is CollectionExpressionSyntax ? yieldStatement.WithReturnOrBreakKeyword(EnsureTrailingSpace(yieldStatement.ReturnOrBreakKeyword)) : yieldStatement;
+    }
+
+    public override SyntaxNode? VisitSpreadElement(SpreadElementSyntax node)
+    {
+        var spreadElement = (SpreadElementSyntax?)base.VisitSpreadElement(node) ?? node;
+        return spreadElement.WithOperatorToken(EnsureTrailingSpace(spreadElement.OperatorToken));
     }
 
     private static SyntaxToken EnsureTrailingSpace(SyntaxToken syntaxToken)
@@ -1711,6 +1930,67 @@ internal sealed class CastExpressionSpacingRewriter : CSharpSyntaxRewriter
     }
 
     private static bool RemoveWhitespaceTrivia(SyntaxTrivia syntaxTrivia) => !syntaxTrivia.IsKind(SyntaxKind.WhitespaceTrivia);
+}
+
+/// <summary>
+/// Removes the spaces that NormalizeWhitespace inserts into types: after the question mark of a nullable type that a delimiter follows, as in <c>int? []</c> and
+/// <c>typeof(int? )</c>, and after a comma that no size or type argument follows, as in <c>int[, ]</c>.
+/// </summary>
+internal sealed class TypeSpacingRewriter : CSharpSyntaxRewriter
+{
+    public static TypeSpacingRewriter Shared { get; } = new();
+
+    public override SyntaxToken VisitToken(SyntaxToken token)
+    {
+        var visitedToken = base.VisitToken(token);
+        if (!token.HasTrailingTrivia || !IsAttachedToNextToken(token, token.GetNextToken())) return visitedToken;
+
+        return visitedToken.WithTrailingTrivia(visitedToken.TrailingTrivia.Where(trivia => !trivia.IsKind(SyntaxKind.WhitespaceTrivia)));
+    }
+
+    private static bool IsAttachedToNextToken(SyntaxToken token, SyntaxToken nextToken)
+        => token.Kind() switch
+        {
+            SyntaxKind.QuestionToken => token.Parent is NullableTypeSyntax && nextToken.Kind() is SyntaxKind.OpenBracketToken or SyntaxKind.CloseBracketToken or SyntaxKind.CloseParenToken or SyntaxKind.GreaterThanToken or SyntaxKind.CommaToken or SyntaxKind.SemicolonToken,
+            SyntaxKind.CommaToken => token.Parent is ArrayRankSpecifierSyntax or TypeArgumentListSyntax && nextToken.Kind() is SyntaxKind.CommaToken or SyntaxKind.CloseBracketToken or SyntaxKind.GreaterThanToken,
+            _ => false
+        };
+}
+
+/// <summary>
+/// Restores the spaces that NormalizeWhitespace drops around deconstruction: between the type and the parenthesized designation of a deconstruction declaration, as in
+/// <c>var (first, second)</c>, and on both sides of the in keyword of a foreach statement over deconstructed variables.
+/// </summary>
+internal sealed class DeconstructionSpacingRewriter : CSharpSyntaxRewriter
+{
+    public static DeconstructionSpacingRewriter Shared { get; } = new();
+
+    public override SyntaxNode? VisitDeclarationExpression(DeclarationExpressionSyntax node)
+    {
+        var declarationExpression = (DeclarationExpressionSyntax?)base.VisitDeclarationExpression(node) ?? node;
+        if (declarationExpression.Designation is not ParenthesizedVariableDesignationSyntax) return declarationExpression;
+
+        var typeLastToken = declarationExpression.Type.GetLastToken();
+        if (!NeedsSpace(typeLastToken, declarationExpression.Designation.GetFirstToken())) return declarationExpression;
+
+        return declarationExpression.WithType(declarationExpression.Type.ReplaceToken(typeLastToken, AddTrailingSpace(typeLastToken)));
+    }
+
+    public override SyntaxNode? VisitForEachVariableStatement(ForEachVariableStatementSyntax node)
+    {
+        var forEachVariableStatement = (ForEachVariableStatementSyntax?)base.VisitForEachVariableStatement(node) ?? node;
+        var variableLastToken = forEachVariableStatement.Variable.GetLastToken();
+        if (NeedsSpace(variableLastToken, forEachVariableStatement.InKeyword)) forEachVariableStatement = forEachVariableStatement.WithVariable(forEachVariableStatement.Variable.ReplaceToken(variableLastToken, AddTrailingSpace(variableLastToken)));
+
+        var inKeyword = forEachVariableStatement.InKeyword;
+        if (NeedsSpace(inKeyword, forEachVariableStatement.Expression.GetFirstToken())) forEachVariableStatement = forEachVariableStatement.WithInKeyword(AddTrailingSpace(inKeyword));
+        return forEachVariableStatement;
+    }
+
+    /// <summary>Gets whether nothing but an empty trivia list lies between <paramref name="leftToken"/> and <paramref name="rightToken"/>.</summary>
+    private static bool NeedsSpace(SyntaxToken leftToken, SyntaxToken rightToken) => leftToken.TrailingTrivia.Count == 0 && rightToken.LeadingTrivia.Count == 0;
+
+    private static SyntaxToken AddTrailingSpace(SyntaxToken token) => token.WithTrailingTrivia(SyntaxFactory.Space);
 }
 
 internal sealed class FixPlan(bool fixEveryFile, ImmutableHashSet<string> fullFileFixPaths, ImmutableDictionary<string, ImmutableArray<LineRange>> changedLineRangesByFilePath, ImmutableArray<string> warningMessages)
@@ -1876,7 +2156,88 @@ internal sealed record StyleDiagnostic(string SourceFilePath, TextSpan Span, int
     public string ToDisplayString() => $"{SourceFilePath}({LineNumber},{CharacterNumber}): {DiagnosticId} {Message}";
 }
 
-internal sealed record FileResult(IReadOnlyList<StyleDiagnostic> Diagnostics, bool Modified, int FixedDiagnosticCount);
+internal sealed record FileResult(IReadOnlyList<StyleDiagnostic> Diagnostics, bool Modified, int FixedDiagnosticCount, string? OriginalText = null);
+
+/// <summary>Prints the lines of rewritten files before and after the fixes, limited in total block count and in lines per block.</summary>
+internal sealed class ChangeReport
+{
+    private const int MaximumBlockCount = 40;
+    private const int MaximumLineCountPerSide = 15;
+
+    private int _blockCount;
+    private int _omittedBlockCount;
+
+    public void WriteFileChanges(string sourceFilePath, string originalText)
+    {
+        var originalFilePath = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(originalFilePath, originalText);
+            var gitDiffResult = Program.RunGit(Path.GetDirectoryName(sourceFilePath)!, "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--unified=0", "--", originalFilePath, sourceFilePath);
+
+            // git diff --no-index exits with 1 when the files differ.
+            if (gitDiffResult.ExitCode is 0 or 1) WriteBlocks(sourceFilePath, gitDiffResult.StandardOutput);
+            else Console.WriteLine($"WARNING: Before/after output is unavailable for {sourceFilePath}: {gitDiffResult.StandardError.Trim()}");
+        }
+        finally { File.Delete(originalFilePath); }
+    }
+
+    public void WriteOmittedBlockCount()
+    {
+        if (_omittedBlockCount > 0)
+        {
+            Console.WriteLine($"... {_omittedBlockCount} more changed block(s) not shown.");
+        }
+    }
+
+    private void WriteBlocks(string sourceFilePath, string gitDiffOutput)
+    {
+        string? blockHeader = null;
+        var beforeLines = new List<string>();
+        var afterLines = new List<string>();
+
+        foreach (var outputLine in Program.EnumerateLines(gitDiffOutput))
+        {
+            var hunkHeaderMatch = Program.GitDiffHunkHeaderRegex.Match(outputLine);
+            if (hunkHeaderMatch.Success)
+            {
+                WriteBlock(blockHeader, beforeLines, afterLines);
+                blockHeader = $"CHANGED {sourceFilePath}({hunkHeaderMatch.Groups[1].Value})";
+                beforeLines.Clear();
+                afterLines.Clear();
+                continue;
+            }
+
+            if (blockHeader is null) continue;
+            if (outputLine.StartsWith('-')) beforeLines.Add(outputLine[1..]);
+            else if (outputLine.StartsWith('+')) afterLines.Add(outputLine[1..]);
+        }
+
+        WriteBlock(blockHeader, beforeLines, afterLines);
+    }
+
+    private void WriteBlock(string? blockHeader, List<string> beforeLines, List<string> afterLines)
+    {
+        if (blockHeader is null) return;
+        if (_blockCount >= MaximumBlockCount)
+        {
+            _omittedBlockCount++;
+            return;
+        }
+
+        _blockCount++;
+        Console.WriteLine(blockHeader);
+        WriteLines("Before:", beforeLines);
+        WriteLines("After:", afterLines);
+    }
+
+    private static void WriteLines(string label, List<string> lines)
+    {
+        Console.WriteLine(lines.Count == 0 ? $"{label} (no lines)" : label);
+        foreach (var line in lines.Take(MaximumLineCountPerSide)) Console.WriteLine(line);
+        if (lines.Count > MaximumLineCountPerSide) Console.WriteLine($"... {lines.Count - MaximumLineCountPerSide} more line(s)");
+    }
+}
 
 internal sealed class SimpleLambdaBlockExpressionRewriter : CSharpSyntaxRewriter
 {
@@ -1902,7 +2263,7 @@ internal sealed class SimpleLambdaBlockExpressionRewriter : CSharpSyntaxRewriter
 
     private static ExpressionSyntax? TryGetSingleLambdaBlockExpression(BlockSyntax block)
     {
-        if (block.Statements.Count != 1) return null;
+        if (!Program.HasExactlyOneStatement(block)) return null;
 
         return block.Statements[0] switch
         {
