@@ -11,10 +11,7 @@ internal sealed class CaffeinateAssertion : IDisposable
     private readonly Process _process;
     private bool _disposed;
 
-    private CaffeinateAssertion(Process process)
-    {
-        _process = process;
-    }
+    private CaffeinateAssertion(Process process) => _process = process;
 
     public bool IsActive
     {

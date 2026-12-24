@@ -84,7 +84,7 @@ internal static class ClaudeHookWorkTracker
         SynchronizeBackgroundTasksFromTranscript(hookInput.TranscriptPath, sessionIdentifier);
 
         var sessionWorkState = ReadSessionState(sessionIdentifier);
-        var pendingWorkSnapshot = new ClaudeHookPendingWorkSnapshot([..sessionWorkState.ActiveSubagents], [..sessionWorkState.ActiveBackgroundTasks]);
+        var pendingWorkSnapshot = new ClaudeHookPendingWorkSnapshot([.. sessionWorkState.ActiveSubagents], [.. sessionWorkState.ActiveBackgroundTasks]);
         if (!pendingWorkSnapshot.HasPendingWork) return false;
 
         reason = pendingWorkSnapshot.CreatePendingWorkReason(hookInput.StopHookActive);
@@ -92,10 +92,8 @@ internal static class ClaudeHookWorkTracker
         return true;
     }
 
-    public static void RecordDeferredStop(string sessionIdentifier, bool isProviderSessionEnd, string sessionEndReason, string pendingProviderWorkReason)
-    {
+    public static void RecordDeferredStop(string sessionIdentifier, bool isProviderSessionEnd, string sessionEndReason, string pendingProviderWorkReason) =>
         UpdateSessionState(sessionIdentifier, sessionWorkState => sessionWorkState.DeferredStop = new ClaudeHookDeferredStop(isProviderSessionEnd, sessionEndReason, pendingProviderWorkReason, DateTimeOffset.UtcNow));
-    }
 
     public static void ClearSessionState(string sessionIdentifier)
     {
@@ -468,10 +466,8 @@ internal static class ClaudeHookWorkTracker
             ActiveBackgroundTasks.Add(backgroundWorkItem);
         }
 
-        public void RemoveBackgroundTask(string taskIdentifier, string toolUseIdentifier)
-        {
+        public void RemoveBackgroundTask(string taskIdentifier, string toolUseIdentifier) =>
             ActiveBackgroundTasks.RemoveAll(backgroundWorkItem => !string.IsNullOrWhiteSpace(taskIdentifier) && backgroundWorkItem.TaskIdentifier.Equals(taskIdentifier.Trim(), StringComparison.Ordinal) || !string.IsNullOrWhiteSpace(toolUseIdentifier) && backgroundWorkItem.ToolUseIdentifier.Equals(toolUseIdentifier.Trim(), StringComparison.Ordinal));
-        }
 
         public void ApplyTranscriptWorkSnapshot(ClaudeHookTranscriptWorkSnapshot transcriptWorkSnapshot)
         {
@@ -588,7 +584,10 @@ internal static class ClaudeHookWorkTracker
 
         private static void InspectTaskNotificationText(string content, ClaudeHookTranscriptWorkSnapshot transcriptWorkSnapshot)
         {
-            if (TryParseTaskNotification(content, out var taskNotification)) transcriptWorkSnapshot.AddTaskNotification(taskNotification);
+            if (TryParseTaskNotification(content, out var taskNotification))
+            {
+                transcriptWorkSnapshot.AddTaskNotification(taskNotification);
+            }
         }
 
         private static void InspectToolUse(JsonElement element, ClaudeHookTranscriptWorkSnapshot transcriptWorkSnapshot)

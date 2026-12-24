@@ -77,10 +77,8 @@ internal static class OpenCodeHookCommand
 
         protected override void AppendMessage(string message) => OpenCodeHookEventLog.AppendMessage(message);
 
-        protected override void AppendRuntimeResult(string hookEventName, OpenCodeHookInput hookInput, string commandName, LidGuardPipeResponse response, string details)
-        {
+        protected override void AppendRuntimeResult(string hookEventName, OpenCodeHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
             OpenCodeHookEventLog.AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
-        }
 
         protected override string CreateSessionEndReason(string hookEventName, OpenCodeHookInput hookInput, string sessionEndReason)
         {
@@ -100,14 +98,10 @@ internal static class OpenCodeHookCommand
             return hookEventName.Equals(OpenCodeHookEventNames.SessionStatus, StringComparison.Ordinal) && hookInput.SessionStatus.Equals("idle", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static HookCommandInputParseResult<OpenCodeHookInput> ParseHookInput(string hookInputJson, string configuredHookEventName)
-        {
-            return OpenCodeHookInput.TryParse(hookInputJson, configuredHookEventName, out var hookInput, out var message) ? HookCommandInputParseResult<OpenCodeHookInput>.Success(hookInput) : HookCommandInputParseResult<OpenCodeHookInput>.Failure($"LidGuard OpenCode hook could not parse input: {message}");
-        }
+        private static HookCommandInputParseResult<OpenCodeHookInput> ParseHookInput(string hookInputJson, string configuredHookEventName) =>
+            OpenCodeHookInput.TryParse(hookInputJson, configuredHookEventName, out var hookInput, out var message) ? HookCommandInputParseResult<OpenCodeHookInput>.Success(hookInput) : HookCommandInputParseResult<OpenCodeHookInput>.Failure($"LidGuard OpenCode hook could not parse input: {message}");
 
-        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(OpenCodeHookInput hookInput)
-        {
-            return WriteClosedLidDecisionAsync(OpenCodeHookEventNames.PermissionAsk, hookInput, response => $"LidGuard OpenCode hook skipped permission decision because runtime status is unavailable: {response.Message}", response => $"LidGuard OpenCode hook left permission handling to OpenCode because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard OpenCode hook handled closed-lid permission request with {response.Settings.ClosedLidPermissionRequestDecision}.", response => OpenCodeClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
-        }
+        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(OpenCodeHookInput hookInput) =>
+            WriteClosedLidDecisionAsync(OpenCodeHookEventNames.PermissionAsk, hookInput, response => $"LidGuard OpenCode hook skipped permission decision because runtime status is unavailable: {response.Message}", response => $"LidGuard OpenCode hook left permission handling to OpenCode because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard OpenCode hook handled closed-lid permission request with {response.Settings.ClosedLidPermissionRequestDecision}.", response => OpenCodeClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
     }
 }

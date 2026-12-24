@@ -64,14 +64,8 @@ internal sealed class DashboardAuthenticationService(AuthenticationRefreshTokenS
         await httpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, authenticationProperties);
         httpContext.User = principal;
 
-        if (rememberLogin && refreshTokenIssue is not null)
-        {
-            httpContext.Response.Cookies.Append(DashboardAuthenticationConstants.RefreshCookieName, refreshTokenIssue.Token, CreateRefreshCookieOptions(httpContext, refreshTokenIssue.ExpiresAtUtc));
-        }
-        else
-        {
-            DeleteRefreshCookie(httpContext);
-        }
+        if (rememberLogin && refreshTokenIssue is not null) httpContext.Response.Cookies.Append(DashboardAuthenticationConstants.RefreshCookieName, refreshTokenIssue.Token, CreateRefreshCookieOptions(httpContext, refreshTokenIssue.ExpiresAtUtc));
+        else DeleteRefreshCookie(httpContext);
     }
 
     private static ClaimsPrincipal CreatePrincipal()

@@ -137,7 +137,10 @@ internal static partial class MacOSAppleSiliconHumanInterfaceDeviceTemperatureSe
 
     private static void ReleaseCoreFoundationObject(IntPtr nativeObject)
     {
-        if (nativeObject != IntPtr.Zero) CoreFoundationRelease(nativeObject);
+        if (nativeObject != IntPtr.Zero)
+        {
+            CoreFoundationRelease(nativeObject);
+        }
     }
 
     private static bool TryGetCoreFoundationDictionaryCallbacks(out IntPtr dictionaryKeyCallbacks, out IntPtr dictionaryValueCallbacks)

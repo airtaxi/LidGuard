@@ -68,10 +68,8 @@ internal static class CodexHookCommand
 
         protected override void AppendMessage(string message) => CodexHookEventLog.AppendMessage(message);
 
-        protected override void AppendRuntimeResult(string hookEventName, CodexHookInput hookInput, string commandName, LidGuardPipeResponse response, string details)
-        {
+        protected override void AppendRuntimeResult(string hookEventName, CodexHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
             CodexHookEventLog.AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
-        }
 
         protected override string CreateSessionEndReason(string hookEventName, CodexHookInput hookInput, string sessionEndReason)
         {
@@ -96,10 +94,8 @@ internal static class CodexHookCommand
             catch (JsonException exception) { return HookCommandInputParseResult<CodexHookInput>.Failure($"LidGuard Codex hook could not parse input: {exception.Message}"); }
         }
 
-        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(CodexHookInput hookInput)
-        {
-            return WriteClosedLidDecisionAsync(CodexHookEventNames.PermissionRequest, hookInput, response => $"LidGuard Codex hook skipped PermissionRequest decision because runtime status is unavailable: {response.Message}", response => $"LidGuard Codex hook left PermissionRequest to Codex because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard Codex hook handled closed-lid PermissionRequest with {response.Settings.ClosedLidPermissionRequestDecision}.", response => CodexClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
-        }
+        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(CodexHookInput hookInput) =>
+            WriteClosedLidDecisionAsync(CodexHookEventNames.PermissionRequest, hookInput, response => $"LidGuard Codex hook skipped PermissionRequest decision because runtime status is unavailable: {response.Message}", response => $"LidGuard Codex hook left PermissionRequest to Codex because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard Codex hook handled closed-lid PermissionRequest with {response.Settings.ClosedLidPermissionRequestDecision}.", response => CodexClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
     }
 
     private static void WriteConfigTomlSnippet(string hookCommand) => Console.WriteLine(CodexHookConfigTomlDocument.InstallManagedHookBlock(string.Empty, hookCommand).TrimEnd());

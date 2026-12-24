@@ -73,14 +73,11 @@ internal static class LidGuardHelpContent
         return helpSections;
     }
 
-    internal static IReadOnlyList<LidGuardHelpSection> CreateCommandSections(LidGuardHelpDocument document, LidGuardHelpCommandEntry commandEntry)
-    {
-        return
-        [
-            new LidGuardHelpSection(LidGuardHelpSectionTitles.Usage, CreateCommandUsageDetails(commandEntry), []),
-            new LidGuardHelpSection(commandEntry.SectionTitle, CreateSectionDetails(document, commandEntry.SectionTitle), commandEntry.HelpCommands)
-        ];
-    }
+    internal static IReadOnlyList<LidGuardHelpSection> CreateCommandSections(LidGuardHelpDocument document, LidGuardHelpCommandEntry commandEntry) =>
+    [
+        new LidGuardHelpSection(LidGuardHelpSectionTitles.Usage, CreateCommandUsageDetails(commandEntry), []),
+        new LidGuardHelpSection(commandEntry.SectionTitle, CreateSectionDetails(document, commandEntry.SectionTitle), commandEntry.HelpCommands)
+    ];
 
     private static IReadOnlyList<string> CreateCommandUsageDetails(LidGuardHelpCommandEntry commandEntry)
     {

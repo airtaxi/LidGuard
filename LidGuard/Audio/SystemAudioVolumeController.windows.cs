@@ -203,7 +203,10 @@ public sealed partial class SystemAudioVolumeController : ISystemAudioVolumeCont
 
         public void Dispose()
         {
-            if (shouldUninitialize) PInvoke.CoUninitialize();
+            if (shouldUninitialize)
+            {
+                PInvoke.CoUninitialize();
+            }
         }
     }
 

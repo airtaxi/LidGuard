@@ -2061,12 +2061,18 @@ internal sealed class LidGuardRuntimeCoordinator
 
     private void ResetTranscriptMonitorSession(LidGuardSessionKey sessionKey)
     {
-        if (TryGetTranscriptMonitor(sessionKey.Provider, out var transcriptMonitor)) transcriptMonitor.ResetSessionObservationBaseline(sessionKey);
+        if (TryGetTranscriptMonitor(sessionKey.Provider, out var transcriptMonitor))
+        {
+            transcriptMonitor.ResetSessionObservationBaseline(sessionKey);
+        }
     }
 
     private void RemoveTranscriptMonitorSession(LidGuardSessionKey sessionKey)
     {
-        if (TryGetTranscriptMonitor(sessionKey.Provider, out var transcriptMonitor)) transcriptMonitor.RemoveSession(sessionKey);
+        if (TryGetTranscriptMonitor(sessionKey.Provider, out var transcriptMonitor))
+        {
+            transcriptMonitor.RemoveSession(sessionKey);
+        }
     }
 
     private void RestoreTranscriptMonitorSession(LidGuardSessionSnapshot snapshot)

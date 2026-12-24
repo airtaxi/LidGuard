@@ -86,7 +86,7 @@ internal static class GitHubCopilotHookWorkTracker
         SynchronizeWorkFromTranscript(hookInput.TranscriptPath, sessionIdentifier);
 
         var sessionWorkState = ReadSessionState(sessionIdentifier);
-        var pendingWorkSnapshot = new GitHubCopilotHookPendingWorkSnapshot([..sessionWorkState.ActiveSubagents], [..sessionWorkState.ActiveBackgroundTasks]);
+        var pendingWorkSnapshot = new GitHubCopilotHookPendingWorkSnapshot([.. sessionWorkState.ActiveSubagents], [.. sessionWorkState.ActiveBackgroundTasks]);
         if (!pendingWorkSnapshot.HasPendingWork) return false;
 
         reason = pendingWorkSnapshot.CreatePendingWorkReason();
@@ -94,10 +94,8 @@ internal static class GitHubCopilotHookWorkTracker
         return true;
     }
 
-    public static void RecordDeferredStop(string sessionIdentifier, bool isProviderSessionEnd, string sessionEndReason, string pendingProviderWorkReason)
-    {
+    public static void RecordDeferredStop(string sessionIdentifier, bool isProviderSessionEnd, string sessionEndReason, string pendingProviderWorkReason) =>
         UpdateSessionState(sessionIdentifier, sessionWorkState => sessionWorkState.DeferredStop = new GitHubCopilotHookDeferredStop(isProviderSessionEnd, sessionEndReason, pendingProviderWorkReason, DateTimeOffset.UtcNow));
-    }
 
     public static void ClearSessionState(string sessionIdentifier)
     {

@@ -118,10 +118,8 @@ internal static class ClaudeHookCommand
 
         protected override void AppendMessage(string message) => ClaudeHookEventLog.AppendMessage(message);
 
-        protected override void AppendRuntimeResult(string hookEventName, ClaudeHookInput hookInput, string commandName, LidGuardPipeResponse response, string details)
-        {
+        protected override void AppendRuntimeResult(string hookEventName, ClaudeHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
             ClaudeHookEventLog.AppendRuntimeResult(hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
-        }
 
         protected override void ClearSessionState(ClaudeHookInput hookInput) => ClaudeHookWorkTracker.ClearSessionState(GetSessionIdentifier(hookInput));
 
@@ -149,15 +147,11 @@ internal static class ClaudeHookCommand
             catch (JsonException exception) { return HookCommandInputParseResult<ClaudeHookInput>.Failure($"LidGuard Claude hook could not parse input: {exception.Message}"); }
         }
 
-        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(ClaudeHookInput hookInput)
-        {
-            return WriteClosedLidDecisionAsync(ClaudeHookEventNames.PermissionRequest, hookInput, response => $"LidGuard Claude hook skipped PermissionRequest decision because runtime status is unavailable: {response.Message}", response => $"LidGuard Claude hook left PermissionRequest to Claude because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard Claude hook handled closed-lid PermissionRequest with {response.Settings.ClosedLidPermissionRequestDecision}.", response => ClaudeClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
-        }
+        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(ClaudeHookInput hookInput) =>
+            WriteClosedLidDecisionAsync(ClaudeHookEventNames.PermissionRequest, hookInput, response => $"LidGuard Claude hook skipped PermissionRequest decision because runtime status is unavailable: {response.Message}", response => $"LidGuard Claude hook left PermissionRequest to Claude because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard Claude hook handled closed-lid PermissionRequest with {response.Settings.ClosedLidPermissionRequestDecision}.", response => ClaudeClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
 
-        private Task<int> WriteClosedLidElicitationDecisionAsync(ClaudeHookInput hookInput)
-        {
-            return WriteClosedLidDecisionAsync(ClaudeHookEventNames.Elicitation, hookInput, response => $"LidGuard Claude hook skipped Elicitation decision because runtime status is unavailable: {response.Message}", response => $"LidGuard Claude hook left Elicitation to Claude because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", _ => "LidGuard Claude hook canceled closed-lid Elicitation.", _ => ClaudeClosedLidElicitationOutput.Write());
-        }
+        private Task<int> WriteClosedLidElicitationDecisionAsync(ClaudeHookInput hookInput) =>
+            WriteClosedLidDecisionAsync(ClaudeHookEventNames.Elicitation, hookInput, response => $"LidGuard Claude hook skipped Elicitation decision because runtime status is unavailable: {response.Message}", response => $"LidGuard Claude hook left Elicitation to Claude because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", _ => "LidGuard Claude hook canceled closed-lid Elicitation.", _ => ClaudeClosedLidElicitationOutput.Write());
 
         private async Task<int> HandleNotificationAsync(ClaudeHookInput hookInput)
         {

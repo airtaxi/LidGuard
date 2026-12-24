@@ -16,10 +16,7 @@ public sealed class LidSwitchNotificationRegistration : IDisposable
 
     private HPOWERNOTIFY _notificationHandle;
 
-    private LidSwitchNotificationRegistration(HPOWERNOTIFY notificationHandle)
-    {
-        _notificationHandle = notificationHandle;
-    }
+    private LidSwitchNotificationRegistration(HPOWERNOTIFY notificationHandle) => _notificationHandle = notificationHandle;
 
     public static unsafe LidGuardOperationResult<LidSwitchNotificationRegistration> RegisterWindow(IntPtr windowHandle)
     {

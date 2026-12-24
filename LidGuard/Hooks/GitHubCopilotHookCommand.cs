@@ -133,10 +133,8 @@ internal static class GitHubCopilotHookCommand
 
         protected override void AppendMessage(string message) => GitHubCopilotHookEventLog.AppendMessage(message);
 
-        protected override void AppendRuntimeResult(string hookEventName, GitHubCopilotHookInput hookInput, string commandName, LidGuardPipeResponse response, string details)
-        {
+        protected override void AppendRuntimeResult(string hookEventName, GitHubCopilotHookInput hookInput, string commandName, LidGuardPipeResponse response, string details) =>
             GitHubCopilotHookEventLog.AppendRuntimeResult(hookEventName, hookInput, commandName, response.Succeeded, response.RuntimeUnavailable, response.ActiveSessionCount, response.Message, details);
-        }
 
         protected override void ClearSessionState(GitHubCopilotHookInput hookInput) => GitHubCopilotHookWorkTracker.ClearSessionState(GetSessionIdentifier(hookInput));
 
@@ -155,10 +153,8 @@ internal static class GitHubCopilotHookCommand
 
         protected override bool IsStopHookAlreadyActive(GitHubCopilotHookInput hookInput) => hookInput.StopHookActive;
 
-        private static HookCommandInputParseResult<GitHubCopilotHookInput> ParseHookInput(string hookInputJson)
-        {
-            return GitHubCopilotHookInput.TryParse(hookInputJson, out var hookInput, out var message) ? HookCommandInputParseResult<GitHubCopilotHookInput>.Success(hookInput) : HookCommandInputParseResult<GitHubCopilotHookInput>.Failure(message);
-        }
+        private static HookCommandInputParseResult<GitHubCopilotHookInput> ParseHookInput(string hookInputJson) =>
+            GitHubCopilotHookInput.TryParse(hookInputJson, out var hookInput, out var message) ? HookCommandInputParseResult<GitHubCopilotHookInput>.Success(hookInput) : HookCommandInputParseResult<GitHubCopilotHookInput>.Failure(message);
 
         private Task<int> WriteClosedLidAskUserGuardAsync(string configuredHookEventName, GitHubCopilotHookInput hookInput)
         {
@@ -167,10 +163,8 @@ internal static class GitHubCopilotHookCommand
             return WriteClosedLidDecisionAsync(configuredHookEventName, hookInput, response => $"LidGuard GitHub Copilot hook skipped preToolUse ask_user guard because runtime status is unavailable: {response.Message}", response => $"LidGuard GitHub Copilot hook left ask_user to Copilot because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", _ => "LidGuard GitHub Copilot hook denied closed-lid ask_user.", _ => GitHubCopilotClosedLidAskUserPreToolUseOutput.Write());
         }
 
-        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(GitHubCopilotHookInput hookInput)
-        {
-            return WriteClosedLidDecisionAsync(GitHubCopilotHookEventNames.PermissionRequest, hookInput, response => $"LidGuard GitHub Copilot hook skipped permissionRequest decision because runtime status is unavailable: {response.Message}", response => $"LidGuard GitHub Copilot hook left permissionRequest to Copilot because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard GitHub Copilot hook handled closed-lid permissionRequest for tool '{hookInput.ToolName}' with {response.Settings.ClosedLidPermissionRequestDecision}.", response => GitHubCopilotClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
-        }
+        private Task<int> WriteClosedLidPermissionRequestDecisionAsync(GitHubCopilotHookInput hookInput) =>
+            WriteClosedLidDecisionAsync(GitHubCopilotHookEventNames.PermissionRequest, hookInput, response => $"LidGuard GitHub Copilot hook skipped permissionRequest decision because runtime status is unavailable: {response.Message}", response => $"LidGuard GitHub Copilot hook left permissionRequest to Copilot because {ClosedLidPolicyStatus.DescribeInactiveReason(response)}.", response => $"LidGuard GitHub Copilot hook handled closed-lid permissionRequest for tool '{hookInput.ToolName}' with {response.Settings.ClosedLidPermissionRequestDecision}.", response => GitHubCopilotClosedLidPermissionRequestDecisionOutput.Write(response.Settings), true);
 
         private async Task<int> HandleNotificationAsync(string configuredHookEventName, GitHubCopilotHookInput hookInput)
         {

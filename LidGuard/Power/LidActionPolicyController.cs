@@ -93,6 +93,9 @@ public sealed class LidActionPolicyController(ILidActionService lidActionService
 
     public void Dispose()
     {
-        if (lidActionService is IDisposable disposableLidActionService) disposableLidActionService.Dispose();
+        if (lidActionService is IDisposable disposableLidActionService)
+        {
+            disposableLidActionService.Dispose();
+        }
     }
 }

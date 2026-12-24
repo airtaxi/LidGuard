@@ -11,10 +11,7 @@ internal sealed class SystemdInhibitor : IDisposable
     private readonly Process _process;
     private bool _disposed;
 
-    private SystemdInhibitor(Process process)
-    {
-        _process = process;
-    }
+    private SystemdInhibitor(Process process) => _process = process;
 
     public bool IsActive
     {
