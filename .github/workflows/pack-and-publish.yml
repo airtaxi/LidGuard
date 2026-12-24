@@ -72,7 +72,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Pack Windows RIDs
         shell: pwsh
@@ -146,7 +146,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Pack Linux RIDs
         shell: bash
@@ -230,7 +230,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Pack macOS RIDs and root tool package
         shell: bash
@@ -337,7 +337,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Publish packages to NuGet.org
         shell: bash

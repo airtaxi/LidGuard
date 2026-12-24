@@ -31,7 +31,7 @@ If WSL is unavailable, continue with normal Windows setup. If WSL is available, 
 
 Also detect whether the current shell can run commands interactively. If this agent cannot run commands, tell the user to use the manual installation instructions instead of pretending the install succeeded.
 
-## 2. Ensure .NET 10 SDK Is Available
+## 2. Ensure .NET 11 SDK Is Available
 
 Run:
 
@@ -39,11 +39,11 @@ Run:
 dotnet --list-sdks
 ```
 
-If `dotnet` is missing or no SDK line starts with `10.`, install the .NET 10 SDK for the current platform using the official Microsoft .NET installation instructions for that OS or Linux distribution:
+If `dotnet` is missing or no SDK line starts with `11.`, install the .NET 11 SDK for the current platform using the official Microsoft .NET installation instructions for that OS or Linux distribution:
 
-- Windows: install the .NET 10 SDK with a supported Microsoft installer or package manager path.
-- Linux: install the .NET 10 SDK using the Microsoft-supported package feed or installer path for the detected distribution.
-- macOS: install the .NET 10 SDK using the Microsoft-supported macOS installer or package manager path.
+- Windows: install the .NET 11 SDK with a supported Microsoft installer or package manager path.
+- Linux: install the .NET 11 SDK using the Microsoft-supported package feed or installer path for the detected distribution.
+- macOS: install the .NET 11 SDK using the Microsoft-supported macOS installer or package manager path.
 
 After installation, verify again with:
 
@@ -52,7 +52,7 @@ dotnet --list-sdks
 dotnet --info
 ```
 
-Continue only after .NET 10 is visible.
+Continue only after .NET 11 is visible.
 
 ## 3. Reinstall LidGuard From NuGet.org
 
@@ -337,7 +337,7 @@ lidguard help settings
 When finished, summarize:
 
 - The detected platform.
-- Whether .NET 10 was already present or installed.
+- Whether .NET 11 was already present or installed.
 - The installed LidGuard version if you can determine it.
 - Which provider hooks and MCP servers were installed or skipped.
 - Whether WSL was detected, and whether WSL hook/MCP integration was installed, skipped, or declined.

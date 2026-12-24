@@ -12,7 +12,7 @@ Use this skill for repository shape, subsystem ownership, and architectural cons
 ## Repository Shape
 
 - `LidGuard`
-  - .NET 10 console app targeting `net10.0`.
+  - .NET 11 console app targeting `net11.0`.
   - Visual Studio platform switching uses RID-shaped solution/project platforms `windows-x86`, `windows-x64`, `windows-arm64`, `linux-x64`, `linux-arm64`, `macos-x64`, and `macos-arm64`; the project maps those to `RuntimeIdentifier` and `LidGuardTargetPlatform`.
   - Standalone hook-facing CLI plus in-process headless runtime and stdio MCP server hosting.
   - Common, platform-neutral models and policies live in feature folders such as `Sessions`, `Settings`, `Power`, `Services`, `Results`, and `Processes`.
@@ -26,13 +26,13 @@ Use this skill for repository shape, subsystem ownership, and architectural cons
   - NativeAOT/trimming compatibility flags are enabled.
   - Uses CsWin32 with `CsWin32RunAsBuildTask=true` and `DisableRuntimeMarshalling=true` for AOT compatibility.
   - Uses root namespace `LidGuard` and assembly/apphost name `lidguard`.
-  - Prepared for .NET 10 RID-specific NativeAOT .NET tool distribution as NuGet package `lidguard` with tool command `lidguard`.
+  - Prepared for .NET 11 RID-specific NativeAOT .NET tool distribution as NuGet package `lidguard` with tool command `lidguard`.
   - Package RID support is prepared for `win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, and `osx-arm64`, but the release workflow excludes `linux-arm64` because of the NativeAOT cross-linking known issue documented in the .NET Tool Package Guidelines.
   - Uses a named pipe to send `start`, `stop`, `remove-session`, `status`, `settings`, and `cleanup-orphans` requests to the runtime.
   - Hosts the stdio MCP server through the `mcp-server` subcommand.
   - Stores default settings JSON under the platform local application data directory, such as `%LOCALAPPDATA%\LidGuard\settings.json` on Windows, `~/.local/share/LidGuard/settings.json` on typical Linux desktops, or the .NET local application data path on macOS.
 - `LidGuard.Notifications`
-  - .NET 10 ASP.NET Core Razor Pages app targeting `net10.0`.
+  - .NET 11 ASP.NET Core Razor Pages app targeting `net11.0`.
   - Receives LidGuard pre-suspend, post-session-end, and ask-before-sleep reply webhooks and sends browser Web Push notifications to subscribed clients.
   - Stores subscriptions, webhook events, ask-before-sleep reply state, and delivery attempts in SQLite.
   - Uses server-side VAPID settings; VAPID private keys and access tokens must never be committed.

@@ -125,7 +125,7 @@ LidGuard is currently officially tested with Codex on Windows. Linux, macOS, Cla
 - Webhooks and notifications: before-sleep webhooks, normal-completion webhooks, ask-before-sleep reply notifications, and the optional `LidGuard.Notifications` Web Push companion server.
 - Diagnostics and logs: current lid state, visible monitor count, current temperature, live-status dashboard, suspend-history diagnostics, hook event logs, session execution logs, exception logs, and configurable suspend history count.
 - Platform setup and localization: Linux polkit helper commands, macOS sudoers helper commands, localized CLI output with `auto`, `en`, `ko`, or another culture name, and default settings/log storage under the platform local application data directory.
-- Packaging: .NET 10 NativeAOT global tool distribution for Windows, systemd/logind Linux, and macOS.
+- Packaging: .NET 11 NativeAOT global tool distribution for Windows, systemd/logind Linux, and macOS.
 
 ## Documentation
 

@@ -125,7 +125,7 @@ lidguard provider-mcp-install --config "C:\path\to\mcp.json" --provider-name "Ex
 - 웹훅과 알림: 절전 직전 알림, 작업 완료 알림, 절전 전 답장 알림을 지정한 웹 주소로 보낼 수 있습니다. LidGuard는 답장이 왔는지도 주기적으로 확인합니다. 선택 사항인 `LidGuard.Notifications` 서버를 쓰면 브라우저 푸시 알림을 받고 대시보드에서 답장할 수 있습니다.
 - 진단과 기록: 현재 덮개 상태, 보이는 모니터 수, 현재 온도, 실시간 상태 화면, 절전 요청 기록, 연결 이벤트 기록, 세션 실행 기록, 예외 기록을 확인할 수 있습니다. 절전 기록을 몇 개까지 보관할지도 정할 수 있습니다.
 - 플랫폼 설정과 언어: Linux 권한 설정 명령, macOS 권한 설정 명령, 명령줄 표시 언어 설정, 운영체제별 기본 설정/로그 저장 경로를 제공합니다.
-- 배포 방식: Windows, systemd/logind 기반 Linux, macOS용 .NET 10 전역 도구로 배포됩니다.
+- 배포 방식: Windows, systemd/logind 기반 Linux, macOS용 .NET 11 전역 도구로 배포됩니다.
 
 ## 문서
 

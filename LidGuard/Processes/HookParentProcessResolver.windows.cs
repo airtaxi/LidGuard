@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
-using Windows.Win32.Foundation;
 using Windows.Win32.System.Threading;
 using WdkPInvoke = Windows.Wdk.PInvoke;
 using WdkProcessInformationClass = Windows.Wdk.System.Threading.PROCESSINFOCLASS;
@@ -55,7 +54,7 @@ internal static partial class HookParentProcessResolver
 
             var processBasicInformation = default(PROCESS_BASIC_INFORMATION);
             var returnLength = 0u;
-            var status = WdkPInvoke.NtQueryInformationProcess((HANDLE)processHandle.DangerousGetHandle(), WdkProcessInformationClass.ProcessBasicInformation, &processBasicInformation, (uint)sizeof(PROCESS_BASIC_INFORMATION), ref returnLength);
+            var status = WdkPInvoke.NtQueryInformationProcess(processHandle, WdkProcessInformationClass.ProcessBasicInformation, &processBasicInformation, (uint)sizeof(PROCESS_BASIC_INFORMATION), ref returnLength);
             if ((int)status != 0) return false;
 
             var parentProcessIdentifierValue = (nuint)processBasicInformation.InheritedFromUniqueProcessId;
@@ -71,7 +70,7 @@ internal static partial class HookParentProcessResolver
 
             var processBasicInformation = default(PROCESS_BASIC_INFORMATION);
             var returnLength = 0u;
-            var status = WdkPInvoke.NtQueryInformationProcess((HANDLE)processHandle.DangerousGetHandle(), WdkProcessInformationClass.ProcessBasicInformation, &processBasicInformation, (uint)sizeof(PROCESS_BASIC_INFORMATION), ref returnLength);
+            var status = WdkPInvoke.NtQueryInformationProcess(processHandle, WdkProcessInformationClass.ProcessBasicInformation, &processBasicInformation, (uint)sizeof(PROCESS_BASIC_INFORMATION), ref returnLength);
             if ((int)status != 0) return false;
 
             var processEnvironmentBlockAddress = (IntPtr)processBasicInformation.PebBaseAddress;
