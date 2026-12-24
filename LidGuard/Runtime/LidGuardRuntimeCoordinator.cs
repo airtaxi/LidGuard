@@ -25,6 +25,7 @@ internal sealed class LidGuardRuntimeCoordinator
     private static readonly TimeSpan s_emergencyHibernationWebhookTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan s_stopFollowUpWebhookTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan s_stopFollowUpPollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan s_lidActionPolicyVerificationDelay = TimeSpan.FromSeconds(5);
     private readonly IProcessExitWatcher _processExitWatcher;
     private readonly LidActionPolicyController _lidActionPolicyController;
     private readonly ConfiguredSoundPlaybackCoordinator _soundPlaybackCoordinator;
@@ -509,11 +510,21 @@ internal sealed class LidGuardRuntimeCoordinator
 
     private LidGuardOperationResult EnsureProtection()
     {
+        var wasApplied = _protectionCoordinator.IsApplied;
         var protectionResult = _protectionCoordinator.Ensure(_settings);
         if (!protectionResult.Succeeded) return protectionResult;
 
+        if (!wasApplied) _ = VerifyLidActionPolicyAfterDelayAsync();
         EnsureEmergencyHibernationThermalMonitor();
         return LidGuardOperationResult.Success();
+    }
+
+    private async Task VerifyLidActionPolicyAfterDelayAsync()
+    {
+        await Task.Delay(s_lidActionPolicyVerificationDelay);
+        await _gate.WaitAsync();
+        try { _protectionCoordinator.ReapplyLidActionPolicyIfPowerSchemeMissing(_settings); }
+        finally { _gate.Release(); }
     }
 
     private LidGuardOperationResult RestoreProtection()

@@ -1,3 +1,4 @@
+using LidGuard.Ipc;
 using LidGuard.Power;
 using LidGuard.Results;
 using LidGuard.Settings;
@@ -9,7 +10,13 @@ internal sealed class LidGuardPendingLidActionBackupManager(LidActionPolicyContr
     public LidGuardOperationResult ApplyTemporaryDoNothing(LidGuardSettings settings)
     {
         if (!LidGuardPendingLidActionBackupStore.TryLoad(out var existingBackup, out var hasExistingBackup, out var loadMessage)) return LidGuardOperationResult.Failure(loadMessage);
-        if (hasExistingBackup) return ApplyExistingBackup(existingBackup);
+        if (hasExistingBackup)
+        {
+            if (!lidActionPolicyController.IsPowerSchemeMissing(existingBackup)) return ApplyExistingBackup(existingBackup);
+
+            var discardResult = DiscardBackup(existingBackup);
+            if (!discardResult.Succeeded) return discardResult;
+        }
 
         var captureResult = lidActionPolicyController.CaptureBackup(settings);
         if (!captureResult.Succeeded) return LidGuardOperationResult.Failure(captureResult.Message, captureResult.NativeErrorCode);
@@ -25,6 +32,17 @@ internal sealed class LidGuardPendingLidActionBackupManager(LidActionPolicyContr
         if (!rollbackResult.Succeeded) return LidGuardOperationResult.Failure(rollbackResult.Message, rollbackResult.NativeErrorCode);
 
         return LidGuardOperationResult.Failure(CreateResultMessage(applyResult), applyResult.NativeErrorCode);
+    }
+
+    /// <summary>
+    /// Moves the temporary policy to the active power scheme when the scheme it was applied to no longer exists.
+    /// </summary>
+    public LidGuardOperationResult ReapplyIfPowerSchemeMissing(LidGuardSettings settings)
+    {
+        if (!LidGuardPendingLidActionBackupStore.TryLoad(out var backup, out var hasBackup, out var loadMessage)) return LidGuardOperationResult.Failure(loadMessage);
+        if (!hasBackup || !lidActionPolicyController.IsPowerSchemeMissing(backup)) return LidGuardOperationResult.Success();
+
+        return ApplyTemporaryDoNothing(settings);
     }
 
     public LidGuardOperationResult<bool> RestorePendingBackupIfPresent()
@@ -55,10 +73,19 @@ internal sealed class LidGuardPendingLidActionBackupManager(LidActionPolicyContr
         return LidGuardOperationResult.Failure(CreateResultMessage(applyResult), applyResult.NativeErrorCode);
     }
 
+    private static LidGuardOperationResult DiscardBackup(LidActionBackup backup)
+    {
+        if (!LidGuardPendingLidActionBackupStore.TryDelete(out var deleteMessage)) return LidGuardOperationResult.Failure(deleteMessage);
+
+        var message = $"Discarded the pending lid action backup because its power scheme {backup.PowerSchemeIdentifier} no longer exists.";
+        LidGuardRuntimeLogWriter.AppendRuntimeLog("lid-action-backup-discarded", "lid-action-restore", LidGuardPipeResponse.Failure(message));
+        return LidGuardOperationResult.Success();
+    }
+
     private LidGuardOperationResult Restore(LidActionBackup backup)
     {
         var restoreResult = lidActionPolicyController.Restore(backup);
-        if (!restoreResult.Succeeded) return restoreResult;
+        if (!restoreResult.Succeeded) return lidActionPolicyController.IsPowerSchemeMissing(backup) ? DiscardBackup(backup) : restoreResult;
 
         if (LidGuardPendingLidActionBackupStore.TryDelete(out var deleteMessage)) return LidGuardOperationResult.Success();
 
@@ -70,6 +97,8 @@ internal sealed class LidGuardPendingLidActionBackupManager(LidActionPolicyContr
         var rollbackRestoreResult = lidActionPolicyController.Restore(backup);
         if (!rollbackRestoreResult.Succeeded)
         {
+            if (lidActionPolicyController.IsPowerSchemeMissing(backup)) return DiscardBackup(backup);
+
             var message = $"{CreateResultMessage(applyResult)} Rollback failed: {CreateResultMessage(rollbackRestoreResult)}";
             return LidGuardOperationResult.Failure(message, GetNativeErrorCode(applyResult, rollbackRestoreResult));
         }

@@ -11,6 +11,8 @@ public sealed class LidActionService : ILidActionService
 
     public LidGuardOperationResult<Guid> GetActivePowerSchemeIdentifier() => LidGuardOperationResult<Guid>.Success(s_macOSLidActionSchemeIdentifier);
 
+    public LidGuardOperationResult<bool> PowerSchemeExists(Guid powerSchemeIdentifier) => LidGuardOperationResult<bool>.Success(powerSchemeIdentifier == s_macOSLidActionSchemeIdentifier);
+
     public LidGuardOperationResult<PowerLine> GetCurrentPowerLine() => MacOSPowerSettings.ReadCurrentPowerLine();
 
     public LidGuardOperationResult<LidAction> ReadLidAction(Guid powerSchemeIdentifier, PowerLine powerLine)

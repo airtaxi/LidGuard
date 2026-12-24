@@ -16,7 +16,11 @@ internal sealed class LidGuardProtectionCoordinator(IPowerRequestService powerRe
 
     public LidGuardOperationResult Ensure(LidGuardSettings settings)
     {
-        if (IsApplied) return LidGuardOperationResult.Success();
+        if (IsApplied)
+        {
+            ReapplyLidActionPolicyIfPowerSchemeMissing(settings);
+            return LidGuardOperationResult.Success();
+        }
 
         var powerRequestResult = powerRequestService.Create(settings.PowerRequest);
         if (!powerRequestResult.Succeeded) return LidGuardOperationResult.Failure(powerRequestResult.Message, powerRequestResult.NativeErrorCode);
@@ -55,6 +59,14 @@ internal sealed class LidGuardProtectionCoordinator(IPowerRequestService powerRe
         IsApplied = false;
 
         return restoreMessages.Count == 0 ? LidGuardOperationResult.Success() : LidGuardOperationResult.Failure(string.Join(" ", restoreMessages));
+    }
+
+    public void ReapplyLidActionPolicyIfPowerSchemeMissing(LidGuardSettings settings)
+    {
+        if (!_hasTemporaryLidActionPolicy) return;
+
+        var reapplyResult = _pendingLidActionBackupManager.ReapplyIfPowerSchemeMissing(settings);
+        if (!reapplyResult.Succeeded) LidGuardRuntimeLogWriter.AppendRuntimeLog("lid-action-reapply-failed", "lid-action-reapply", LidGuardPipeResponse.Failure(CreateResultMessage(reapplyResult)));
     }
 
     private void DisposePowerRequest()

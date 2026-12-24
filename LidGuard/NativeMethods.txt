@@ -18,6 +18,7 @@ OpenProcessToken
 PlaySound
 PowerClearRequest
 PowerCreateRequest
+PowerEnumerate
 PowerGetActiveScheme
 PowerReadACValueIndex
 PowerReadDCValueIndex

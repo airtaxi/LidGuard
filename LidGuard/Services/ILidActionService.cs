@@ -7,6 +7,8 @@ public interface ILidActionService
 {
     LidGuardOperationResult<Guid> GetActivePowerSchemeIdentifier();
 
+    LidGuardOperationResult<bool> PowerSchemeExists(Guid powerSchemeIdentifier);
+
     LidGuardOperationResult<PowerLine> GetCurrentPowerLine();
 
     LidGuardOperationResult<LidAction> ReadLidAction(Guid powerSchemeIdentifier, PowerLine powerLine);

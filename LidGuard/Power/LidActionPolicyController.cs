@@ -44,6 +44,15 @@ public sealed class LidActionPolicyController(ILidActionService lidActionService
         return LidGuardOperationResult<LidActionBackup>.Success(backup);
     }
 
+    /// <summary>
+    /// Returns true only when the power scheme of the backup is confirmed to be absent from the system.
+    /// </summary>
+    public bool IsPowerSchemeMissing(LidActionBackup backup)
+    {
+        var powerSchemeExistsResult = lidActionService.PowerSchemeExists(backup.PowerSchemeIdentifier);
+        return powerSchemeExistsResult.Succeeded && !powerSchemeExistsResult.Value;
+    }
+
     public LidGuardOperationResult<PowerLine> GetCurrentPowerLine() => lidActionService.GetCurrentPowerLine();
 
     public LidGuardOperationResult<LidAction> ReadActiveLidActionForCurrentPowerLine()

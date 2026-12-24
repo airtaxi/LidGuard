@@ -5,6 +5,8 @@ using LidGuard.Results;
 using LidGuard.Services;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.System.Power;
+using Windows.Win32.System.Registry;
 
 namespace LidGuard.Power;
 
@@ -21,6 +23,19 @@ public sealed class LidActionService : ILidActionService
 
         try { return LidGuardOperationResult<Guid>.Success(*activePowerSchemePointer); }
         finally { PInvoke.LocalFree((HLOCAL)(nint)activePowerSchemePointer); }
+    }
+
+    public unsafe LidGuardOperationResult<bool> PowerSchemeExists(Guid powerSchemeIdentifier)
+    {
+        for (var index = 0u; ; index++)
+        {
+            Guid enumeratedPowerSchemeIdentifier;
+            var bufferSize = (uint)sizeof(Guid);
+            var nativeError = PInvoke.PowerEnumerate(default(HKEY), null, null, POWER_DATA_ACCESSOR.ACCESS_SCHEME, index, (byte*)&enumeratedPowerSchemeIdentifier, &bufferSize);
+            if (nativeError == WIN32_ERROR.ERROR_NO_MORE_ITEMS) return LidGuardOperationResult<bool>.Success(false);
+            if (!Succeeded(nativeError)) return LidGuardOperationResult<bool>.Failure("Failed to enumerate the Windows power schemes.", (int)(uint)nativeError);
+            if (enumeratedPowerSchemeIdentifier == powerSchemeIdentifier) return LidGuardOperationResult<bool>.Success(true);
+        }
     }
 
     public LidGuardOperationResult<PowerLine> GetCurrentPowerLine()
