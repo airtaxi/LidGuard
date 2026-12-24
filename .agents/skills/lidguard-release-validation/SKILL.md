@@ -42,7 +42,7 @@ The Windows, Linux, and macOS CLI hook receiving path is implemented for Codex, 
 - Confirm license metadata before public NuGet.org upload. Add either `PackageLicenseExpression` or `PackageLicenseFile` before publishing publicly.
 - If `DOTNET_CLI_HOME` is set for packaging, delete that temporary directory immediately after packaging finishes.
 - After local packaging, test installation from the local package source before upload.
-- Manual local NuGet upload must use the `$publish-nuget` skill. The protected GitHub Actions `Pack and Publish NuGet` workflow is the release automation path and may use the `nuget-production` environment secret `NUGET_API_KEY` directly.
+- Manual local NuGet upload must use the `$publish-nuget` skill. The protected GitHub Actions `Pack and Publish NuGet` workflow is the release automation path. Its publish job runs in the `nuget-production` environment and uses nuget.org Trusted Publishing: `NuGet/login` exchanges the job's OIDC token for a one-hour API key, using the nuget.org profile name in the repository secret `NUGET_USER`. The nuget.org policy matches the workflow file name and the environment name, so update the policy when either is renamed.
 - Known issue: `linux-arm64` NativeAOT packages are intentionally excluded from the release workflow for now. Cross-packing Linux ARM64 from the Linux x64 runner fails with `gcc : error : unrecognized command-line option '--target=aarch64-linux-gnu'`, matching dotnet/runtime#78559, which is closed as not planned. Do not re-add `linux-arm64` unless a native Linux ARM64 runner is available or the required cross-linker/toolchain path is proven in CI.
 
 Package commands:

@@ -321,6 +321,9 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, lidguard, macos-arm64]
     environment:
       name: nuget-production
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -339,15 +342,21 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      - name: Log in to NuGet.org
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish packages to NuGet.org
         shell: bash
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           set -euo pipefail
 
           if [ -z "${NUGET_API_KEY:-}" ]; then
-            echo "NUGET_API_KEY secret is not configured." >&2
+            echo "NuGet login did not return a temporary API key." >&2
             exit 1
           fi
 
