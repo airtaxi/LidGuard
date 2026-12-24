@@ -127,7 +127,7 @@ internal static class WslHookManagementCommand
         var backupFilePath = string.Empty;
         if (currentInspection.ConfigurationFileExists)
         {
-            backupFilePath = WslCommandUtilities.CreateBackupFilePath(currentInspection.ConfigurationFilePath);
+            backupFilePath = WslCommandUtilities.CreateBackupFilePath(context.DistroName, currentInspection.ConfigurationFilePath);
             if (!WslCommandUtilities.TryCopyFile(context.DistroName, currentInspection.ConfigurationFilePath, backupFilePath, out message))
             {
                 Console.Error.WriteLine(message);
@@ -186,7 +186,7 @@ internal static class WslHookManagementCommand
             return 0;
         }
 
-        var backupFilePath = WslCommandUtilities.CreateBackupFilePath(currentInspection.ConfigurationFilePath);
+        var backupFilePath = WslCommandUtilities.CreateBackupFilePath(context.DistroName, currentInspection.ConfigurationFilePath);
         if (!WslCommandUtilities.TryCopyFile(context.DistroName, currentInspection.ConfigurationFilePath, backupFilePath, out message))
         {
             Console.Error.WriteLine(message);

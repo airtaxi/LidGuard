@@ -206,11 +206,7 @@ internal static class WslCommandUtilities
         return result.ExitCode == 0;
     }
 
-    public static string CreateBackupFilePath(string configurationFilePath)
-    {
-        var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
-        return $"{configurationFilePath}.{timestamp}.bak";
-    }
+    public static string CreateBackupFilePath(string distroName, string configurationFilePath) => HookCommandUtilities.CreateBackupFilePath(configurationFilePath, candidatePath => PathExists(distroName, candidatePath));
 
     public static string GetProviderCliExecutableName(AgentProvider provider)
     {

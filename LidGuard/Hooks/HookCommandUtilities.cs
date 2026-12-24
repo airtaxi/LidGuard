@@ -93,10 +93,15 @@ public static class HookCommandUtilities
         return TryResolveCommandExecutablePath(normalizedExecutableReference, out executablePath);
     }
 
-    public static string CreateBackupFilePath(string configurationFilePath)
+    public static string CreateBackupFilePath(string configurationFilePath) => CreateBackupFilePath(configurationFilePath, Path.Exists);
+
+    /// <summary>Returns a UTC-timestamped backup path that is not in use, adding a numeric suffix when the timestamped name already exists.</summary>
+    public static string CreateBackupFilePath(string configurationFilePath, Func<string, bool> pathExists)
     {
         var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-        return $"{configurationFilePath}.{timestamp}.bak";
+        var backupFilePath = $"{configurationFilePath}.{timestamp}.bak";
+        for (var suffix = 2; pathExists(backupFilePath); suffix++) backupFilePath = $"{configurationFilePath}.{timestamp}-{suffix}.bak";
+        return backupFilePath;
     }
 
     private static string GetCurrentProcessExecutablePath()
