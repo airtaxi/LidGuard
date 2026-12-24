@@ -19,6 +19,7 @@ internal static class OpenCodeHookEventNames
     public const string SessionError = "session.error";
     public const string SessionExecutionFailed = "session.execution.failed";
     public const string SessionExecutionInterrupted = "session.execution.interrupted";
+    public const string SessionExecutionStarted = "session.execution.started";
     public const string SessionExecutionSucceeded = "session.execution.succeeded";
     public const string SessionIdle = "session.idle";
     public const string SessionStatus = "session.status";
@@ -30,6 +31,8 @@ internal static class OpenCodeHookEventNames
     public static bool IsSoftLockEvent(string hookEventName) => hookEventName is FormCreated or PermissionAsked or QuestionAsked or QuestionV2Asked;
 
     public static bool IsSoftLockClearEvent(string hookEventName) => hookEventName is FormCancelled or FormReplied or PermissionReplied or QuestionRejected or QuestionReplied or QuestionV2Rejected or QuestionV2Replied;
+
+    public static bool IsStartTrigger(string hookEventName) => hookEventName is ChatMessage or SessionExecutionStarted;
 
     public static bool IsStopTrigger(string hookEventName, OpenCodeHookInput hookInput)
     {

@@ -1,5 +1,5 @@
 // <LidGuard OpenCode plugin start>
-// LidGuard OpenCode plugin version: 3
+// LidGuard OpenCode plugin version: 4
 import { spawn } from "node:child_process";
 
 const lidGuardHookCommand = __LIDGUARD_HOOK_COMMAND_JSON__;
@@ -27,6 +27,7 @@ const v2TrackedEventTypes = new Set([
   "form.replied",
   "form.cancelled",
   "session.deleted",
+  "session.execution.started",
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted"
@@ -44,6 +45,10 @@ const stopEventTypes = new Set([
 const lastAssistantMessageBySession = new Map();
 const continuedSessionIDs = new Set();
 const stopInFlightSessionIDs = new Set();
+const registeredSessionIDs = new Set();
+const lastPromptBySession = new Map();
+const backgroundWorkKindsBySession = new Map();
+const maximumCachedPromptLength = 2000;
 
 function collectText(parts) {
   if (!Array.isArray(parts)) return "";
@@ -170,6 +175,10 @@ async function processStopEvent(options) {
     lastAssistantMessage: lastAssistantMessageBySession.get(sessionID) || ""
   };
   if (canContinue) payload.stopHookActive = continuedSessionIDs.has(sessionID);
+  if (!canContinue) backgroundWorkKindsBySession.delete(sessionID);
+  if (stopEventName === "session.deleted") lastPromptBySession.delete(sessionID);
+  const backgroundWorkKinds = backgroundWorkKindsBySession.get(sessionID) || [];
+  if (backgroundWorkKinds.length > 0) payload.backgroundWorkKinds = backgroundWorkKinds;
 
   let stdout = "";
   try {
@@ -179,6 +188,8 @@ async function processStopEvent(options) {
   }
 
   lastAssistantMessageBySession.delete(sessionID);
+  registeredSessionIDs.delete(sessionID);
+  if (backgroundWorkKinds.length > 0) return;
 
   if (!canContinue) {
     if (sessionID) continuedSessionIDs.delete(sessionID);
@@ -321,6 +332,26 @@ function logV2PluginMessage(message) {
   } catch {}
 }
 
+// OpenCode runs this hook right before session.execution.succeeded and lists the work that
+// is still running. Work owned by a descendant session resumes that descendant, which is
+// tracked as its own session, so only work owned by the idle session itself is kept.
+async function registerV2IdleHook(ctx, knownSessionIDs) {
+  try {
+    await ctx.session.hook("experimental.idle", (event) => {
+      const sessionID = normalizeSessionIdentifier(event?.sessionID);
+      if (!sessionID) return;
+      knownSessionIDs.add(sessionID);
+      const background = Array.isArray(event.background) ? event.background : [];
+      const kinds = background
+        .filter((work) => work?.sessionID === sessionID && typeof work.kind === "string")
+        .map((work) => work.kind);
+      backgroundWorkKindsBySession.set(sessionID, kinds);
+    });
+  } catch (error) {
+    logV2PluginMessage(`Background work tracking is unavailable in this OpenCode version: ${error?.message || error}`);
+  }
+}
+
 async function handleV2Event(ctx, directory, knownSessionIDs, event) {
   const eventName = typeof event?.type === "string" ? event.type : "";
   if (!v2TrackedEventTypes.has(eventName)) return;
@@ -349,6 +380,20 @@ async function handleV2Event(ctx, directory, knownSessionIDs, event) {
   // observed the session through its hooks or location-bearing events may handle it.
   if (eventDirectory.length === 0 && !knownSessionIDs.has(sessionID)) return;
   knownSessionIDs.add(sessionID);
+
+  if (eventName === "session.execution.started") {
+    // Background completion notices resume a session without running the prompt hook,
+    // so a resumed session is registered from its execution start instead.
+    if (registeredSessionIDs.has(sessionID)) return;
+    registeredSessionIDs.add(sessionID);
+    await runHook(eventName, {
+      ...createBasePayload(eventName, directory, ""),
+      sessionID,
+      prompt: lastPromptBySession.get(sessionID) || "",
+      event
+    });
+    return;
+  }
 
   if (stopEventTypes.has(eventName)) {
     await processStopEvent({
@@ -396,15 +441,22 @@ const lidGuardOpenCodePlugin = {
 
     await ctx.session.hook("prompt", async (event) => {
       const sessionID = normalizeSessionIdentifier(event?.sessionID);
-      if (sessionID) knownSessionIDs.add(sessionID);
+      const prompt = extractPromptText(event?.prompt);
+      if (sessionID) {
+        knownSessionIDs.add(sessionID);
+        registeredSessionIDs.add(sessionID);
+        lastPromptBySession.set(sessionID, prompt.slice(0, maximumCachedPromptLength));
+      }
       await runHook("chat.message", {
         ...createBasePayload("chat.message", directory, ""),
         sessionID,
         messageID: typeof event?.messageID === "string" ? event.messageID : "",
-        prompt: extractPromptText(event?.prompt),
+        prompt,
         agent: ""
       });
     });
+
+    await registerV2IdleHook(ctx, knownSessionIDs);
 
     await ctx.permission.hook("evaluate", async (event) => {
       const sessionID = normalizeSessionIdentifier(event?.sessionID);

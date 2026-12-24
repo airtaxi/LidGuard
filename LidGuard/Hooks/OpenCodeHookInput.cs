@@ -4,6 +4,8 @@ namespace LidGuard.Hooks;
 
 public sealed class OpenCodeHookInput : IHookCommandInput
 {
+    public IReadOnlyList<string> BackgroundWorkKinds { get; init; } = [];
+
     public string CallIdentifier { get; init; } = string.Empty;
 
     public string EventIdentifier { get; init; } = string.Empty;
@@ -58,6 +60,7 @@ public sealed class OpenCodeHookInput : IHookCommandInput
 
             hookInput = new OpenCodeHookInput
             {
+                BackgroundWorkKinds = GetBackgroundWorkKinds(hookInputElement),
                 CallIdentifier = Coalesce(GetString(hookInputElement, "callID", "callId"), GetString(eventToolElement, "callID", "callId")),
                 EventIdentifier = Coalesce(GetString(hookInputElement, "eventID", "eventId"), GetString(eventElement, "id")),
                 HookEventName = Coalesce(configuredHookEventName, GetString(hookInputElement, "eventName"), GetString(eventElement, "type")),
@@ -86,6 +89,13 @@ public sealed class OpenCodeHookInput : IHookCommandInput
     {
         foreach (var value in values) if (!string.IsNullOrWhiteSpace(value)) return value;
         return string.Empty;
+    }
+
+    private static string[] GetBackgroundWorkKinds(JsonElement hookInputElement)
+    {
+        if (!hookInputElement.TryGetProperty("backgroundWorkKinds", out var backgroundWorkKindsElement)) return [];
+        if (backgroundWorkKindsElement.ValueKind != JsonValueKind.Array) return [];
+        return [.. backgroundWorkKindsElement.EnumerateArray().Where(kindElement => kindElement.ValueKind == JsonValueKind.String).Select(kindElement => kindElement.GetString() ?? string.Empty)];
     }
 
     private static JsonElement GetElement(JsonElement hookInputElement, string primaryPropertyName, string secondaryPropertyName = "") => HookJsonPropertyReader.GetElementProperty(hookInputElement, primaryPropertyName, secondaryPropertyName);

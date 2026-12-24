@@ -8,6 +8,7 @@ namespace LidGuard.Hooks;
 internal static class OpenCodeHookCommand
 {
     private const string PluginJavaScriptFormat = "plugin-js";
+    private const string SubagentBackgroundWorkKind = "subagent";
 
     public static Task<int> RunAsync(string[] commandLineArguments) => new OpenCodeHookCommandRunner().RunAsync(commandLineArguments);
 
@@ -65,11 +66,12 @@ internal static class OpenCodeHookCommand
             var hookInput = readResult.HookInput;
             timing.AddLogWriteDuration(OpenCodeHookEventLog.AppendReceived(hookInput));
             var hookEventName = hookInput.HookEventName.Trim();
-            if (hookEventName.Equals(OpenCodeHookEventNames.ChatMessage, StringComparison.Ordinal)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Start, hookEventName, hookInput, timing: timing);
+            if (OpenCodeHookEventNames.IsStartTrigger(hookEventName)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Start, hookEventName, hookInput, timing: timing);
             if (hookEventName.Equals(OpenCodeHookEventNames.PermissionAsk, StringComparison.Ordinal)) return await WriteClosedLidPermissionRequestDecisionAsync(hookInput);
             if (OpenCodeHookEventNames.IsActivityEvent(hookEventName)) return await SendSessionStateRequestAsync(LidGuardPipeCommands.MarkSessionActive, hookEventName, hookInput, DescribeActivityReason(hookEventName, hookInput.ToolName));
             if (OpenCodeHookEventNames.IsSoftLockEvent(hookEventName)) return await SendSessionStateRequestAsync(LidGuardPipeCommands.MarkSessionSoftLocked, hookEventName, hookInput, hookEventName);
             if (OpenCodeHookEventNames.IsSoftLockClearEvent(hookEventName)) return await SendSessionStateRequestAsync(LidGuardPipeCommands.MarkSessionActive, hookEventName, hookInput, hookEventName);
+            if (TryCreatePendingWorkReason(hookEventName, hookInput, out var pendingProviderWorkReason)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, timing, new HookRuntimeRequestOptions { HasPendingProviderWork = true, PendingProviderWorkReason = pendingProviderWorkReason });
             if (OpenCodeHookEventNames.IsStopTrigger(hookEventName, hookInput)) return await SendRuntimeRequestAsync(LidGuardPipeCommands.Stop, hookEventName, hookInput, timing, new HookRuntimeRequestOptions { IsProviderSessionEnd = IsNormalSessionEnd(hookEventName, hookInput) });
 
             return 0;
@@ -96,6 +98,20 @@ internal static class OpenCodeHookCommand
         {
             if (hookEventName is OpenCodeHookEventNames.SessionExecutionSucceeded or OpenCodeHookEventNames.SessionIdle) return true;
             return hookEventName.Equals(OpenCodeHookEventNames.SessionStatus, StringComparison.Ordinal) && hookInput.SessionStatus.Equals("idle", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryCreatePendingWorkReason(string hookEventName, OpenCodeHookInput hookInput, out string pendingProviderWorkReason)
+        {
+            pendingProviderWorkReason = string.Empty;
+            if (!hookEventName.Equals(OpenCodeHookEventNames.SessionExecutionSucceeded, StringComparison.Ordinal) || hookInput.BackgroundWorkKinds.Count == 0) return false;
+
+            var subagentCount = hookInput.BackgroundWorkKinds.Count(backgroundWorkKind => backgroundWorkKind.Equals(SubagentBackgroundWorkKind, StringComparison.Ordinal));
+            var backgroundTaskCount = hookInput.BackgroundWorkKinds.Count - subagentCount;
+            var pendingWorkDescriptions = new List<string>();
+            if (subagentCount > 0) pendingWorkDescriptions.Add($"{subagentCount} active subagent(s)");
+            if (backgroundTaskCount > 0) pendingWorkDescriptions.Add($"{backgroundTaskCount} active background task(s)");
+            pendingProviderWorkReason = $"OpenCode still has pending work: {string.Join(", ", pendingWorkDescriptions)}.";
+            return true;
         }
 
         private static HookCommandInputParseResult<OpenCodeHookInput> ParseHookInput(string hookInputJson, string configuredHookEventName) =>
